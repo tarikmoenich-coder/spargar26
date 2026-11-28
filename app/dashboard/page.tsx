@@ -48,6 +48,8 @@ import { useControllingCounts } from "@/lib/useControllingCounts";
 import { datumLang, kalenderwoche, tagesplanBerechnen, wochentagVon } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden } from "@/lib/tagesplanLaden";
 import { ARTEN } from "@/components/VorschlagKnopf";
+import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnungenLaden, type DwdWarnung, type RegenLage } from "@/lib/dwdLive";
+import { regenText } from "@/components/WetterLive";
 import { KULTUR_TEXT, fmtGrad, fmtMm, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterLaden, type FrostNacht, type Umschwung, type WetterTag } from "@/lib/wetter";
 import { Begruessung, KleinKachel, ListenKarte, Ring, type Eintrag } from "@/components/Uebersicht";
 import {
@@ -205,6 +207,9 @@ export default function DashboardPage() {
   const [d, setD] = useState<Daten>(LEER);
   const [fehler, setFehler] = useState<Fehler>({});
   const [laedt, setLaedt] = useState(true);
+  // Live vom DWD (Radar + amtliche Warnungen) - getrennt geladen, damit die
+  // Startseite nicht auf den DWD-Server wartet.
+  const [wetterLive, setWetterLive] = useState<{ regen: RegenLage[]; warnungen: DwdWarnung[] } | null>(null);
   // Startseite selbst gestalten: Größe je Kachel (profiles.startseite), fehlend = Mittel
   const [groessen, setGroessen] = useState<Record<string, Groesse>>({});
   const [anpassen, setAnpassen] = useState(false);
@@ -514,6 +519,14 @@ export default function DashboardPage() {
     async function wetter() {
       const w = await wetterLaden();
       if (w.fehler) merke("wetter", { message: w.fehler });
+      const punktFelder = w.felder.filter((f) => f.lat !== null && f.lng !== null);
+      if (punktFelder.length > 0)
+        Promise.allSettled([regenLagen(regenPunkte(punktFelder)), warnungenLaden(punktFelder)]).then(([r, wa]) =>
+          setWetterLive({
+            regen: r.status === "fulfilled" ? r.value : [],
+            warnungen: wa.status === "fulfilled" ? wa.value.filter(warnungWichtig) : [],
+          })
+        );
       const tage = tageswerte(w.stunden);
       const station = w.stationen.find((x) => x.id === w.stationId);
       neu.wetter = {
@@ -630,6 +643,13 @@ export default function DashboardPage() {
       });
     }
   }
+  const unwetter = (wetterLive?.warnungen ?? []).filter((w) => w.stufe >= 3 && !w.vorab);
+  if (sieht.wetter && unwetter.length > 0)
+    hinweise.push({
+      href: "/wetter",
+      text: `${WARNSTUFE[unwetter[0].stufe].text}: ${unwetter[0].event.charAt(0) + unwetter[0].event.slice(1).toLowerCase()}`,
+      icon: AlertTriangle,
+    });
   const alleRuhig = !laedt && !c.loading && hinweise.length === 0 && controllingSumme === 0;
 
 
@@ -1106,7 +1126,49 @@ export default function DashboardPage() {
       rechts: u.datum === heute ? "heute" : tag(u.datum),
       ton: "gelb" as const,
     }));
-    const ton: Kachel["ton"] = kritisch.length > 0 ? "rot" : w.frost.length > 0 || w.umschwuenge.length > 0 || w.veraltet ? "gelb" : "ruhig";
+    const warnungen = wetterLive?.warnungen ?? [];
+    const warnEintraege: Eintrag[] = warnungen.map((x) => ({
+      key: `w${x.id}`,
+      href: "/wetter",
+      text: (
+        <>
+          <span className="font-medium">
+            {x.vorab ? "Vorabinfo " : ""}
+            {x.event.charAt(0) + x.event.slice(1).toLowerCase()}
+          </span>{" "}
+          <span className="text-neutral-500">{WARNSTUFE[x.stufe].text}</span>
+        </>
+      ),
+      rechts: x.ende ? `bis ${ortsDatum(x.ende) === heute ? "" : `${tag(ortsDatum(x.ende))} `}${ortsStunde(x.ende)}` : "",
+      ton: x.stufe >= 3 ? ("rot" as const) : ("gelb" as const),
+    }));
+    const regenNah = (wetterLive?.regen ?? []).filter((l) => (l.jetzt ?? 0) >= REGEN_AB_MMH || l.start);
+    const regenEintraege: Eintrag[] = !wetterLive
+      ? []
+      : regenNah.length === 0
+        ? wetterLive.regen.length > 0 && wetterLive.regen.every((l) => !l.fehler)
+          ? [{ key: "r0", href: "/wetter", text: "Radar: kein Regen in den nächsten 2 Std.", ton: "grau" as const }]
+          : []
+        : regenNah
+            .sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""))
+            .map((l) => ({
+              key: `r${l.punkt.key}`,
+              href: "/wetter",
+              text: (
+                <>
+                  <span className="font-medium">{l.punkt.felder.map((f) => f.bezeichnung).slice(0, 3).join(", ")}{l.punkt.felder.length > 3 ? ` +${l.punkt.felder.length - 3}` : ""}</span>{" "}
+                  <span className="text-neutral-500">{regenText(l)}</span>
+                </>
+              ),
+              ton: "gelb" as const,
+            }));
+    const regenStart = regenNah.map((l) => ((l.jetzt ?? 0) >= REGEN_AB_MMH ? "jetzt" : l.start ? ortsStunde(l.start) : "")).sort()[0];
+    const ton: Kachel["ton"] =
+      kritisch.length > 0 || warnungen.some((x) => x.stufe >= 3 && !x.vorab)
+        ? "rot"
+        : w.frost.length > 0 || w.umschwuenge.length > 0 || w.veraltet || warnungen.length > 0 || regenNah.length > 0
+          ? "gelb"
+          : "ruhig";
     kacheln.push({
       id: "wetter",
       titel: "Wetter",
@@ -1118,7 +1180,19 @@ export default function DashboardPage() {
           titel="Wetter"
           zahl={w.frost.length > 0 ? fmtGrad(Math.min(...w.frost.map((n) => n.tiefst))) : heuteW ? fmtGrad(heuteW.tmax) : "–"}
           ton={kritisch.length > 0 ? "rot" : w.frost.length > 0 ? "gelb" : "grau"}
-          unter={w.frost.length > 0 ? `Frost auf ${new Set(w.frost.map((n) => n.feld_id)).size} Feld(ern)` : heuteW ? `heute max · ${heuteW.regen > 0.05 ? fmtMm(heuteW.regen) : "trocken"}` : "keine Daten"}
+          unter={
+            warnungen.length > 0
+              ? `${warnungen.length} DWD-Warnung${warnungen.length === 1 ? "" : "en"}`
+              : w.frost.length > 0
+                ? `Frost auf ${new Set(w.frost.map((n) => n.feld_id)).size} Feld(ern)`
+                : regenStart
+                  ? regenStart === "jetzt"
+                    ? "Radar: es regnet an Feldern"
+                    : `Radar: Regen ab ${regenStart}`
+                  : heuteW
+                    ? `heute max · ${heuteW.regen > 0.05 ? fmtMm(heuteW.regen) : "trocken"}`
+                    : "keine Daten"
+          }
           href="/wetter"
           laedt={laedt}
           fehler={fehler.wetter}
@@ -1142,11 +1216,11 @@ export default function DashboardPage() {
                   ? `Frostgefahr in den nächsten 48 h · ${w.ort ?? ""}`
                   : `Kein Frost für Erdbeerblüte/Grünspargel · ${w.ort ?? ""}`
           }
-          eintraege={[...frostEintraege, ...tagZeile(heuteW, "Heute"), ...tagZeile(morgenW, "Morgen"), ...umschwungEintraege]}
+          eintraege={[...warnEintraege, ...frostEintraege, ...regenEintraege, ...tagZeile(heuteW, "Heute"), ...tagZeile(morgenW, "Morgen"), ...umschwungEintraege]}
           max={g === "G" ? 30 : 6}
           spalten={1}
           leer="Keine Daten."
-          link={{ href: "/wetter", text: "48 Stunden & 10 Tage" }}
+          link={{ href: "/wetter", text: "Radar, 48 Stunden & 10 Tage" }}
         />
       ),
     });

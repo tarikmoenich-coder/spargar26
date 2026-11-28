@@ -33,6 +33,8 @@ export type FeldWetter = {
   station_id: string | null;
   station_name: string | null;
   entfernung_km: number | null;
+  lat: number | null;
+  lng: number | null;
 };
 
 export type FrostStunde = {
@@ -193,7 +195,7 @@ export async function wetterLaden(stationId?: string | null) {
   const sb = getSupabaseClient();
   const [st, fe, fr] = await Promise.all([
     sb.from("wetter_station").select("*").order("name"),
-    sb.from("feld_wetter").select("feld_id, bezeichnung, kultur, station_id, station_name, entfernung_km").order("bezeichnung"),
+    sb.from("feld_wetter").select("feld_id, bezeichnung, kultur, station_id, station_name, entfernung_km, lat, lng").order("bezeichnung"),
     sb.from("wetter_frost").select("feld_id, bezeichnung, kultur, zeit, t5cm, td, stufe, grund").order("zeit"),
   ]);
   const stationen = (st.data as WetterStation[]) ?? [];

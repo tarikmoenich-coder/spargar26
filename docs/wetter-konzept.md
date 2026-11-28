@@ -53,6 +53,24 @@ Temperatursturz bzw. Wärmeschub (Tageshöchstwert ±7 K zum Vortag), Starkregen
   Geschäftsführer, Erntewirtschaft).
 - Seite `/wetter`, Startseiten-Kachel „Wetter“, roter Hinweis bei kritischem Frost.
 
+## Ausbau 2026-11-28: Regenradar und amtliche Warnungen (live, ohne Datenbank)
+
+Beides fragt der **Browser direkt beim DWD-Geoserver** (`maps.dwd.de`, Open Data, CORS
+offen) ab – kein Poller, keine Migration (`lib/dwdLive.ts`, `components/WetterLive.tsx`).
+Die Feldpunkte (`feld_wetter.lat/lng`) gehen dabei als Abfragepunkt an den DWD.
+
+- **Regenradar** (Layer `dwd:Niederschlagsradar` = RV-Produkt, 1 km, 5 Minuten): je
+  Feldgruppe (Raster ca. 3 × 3 km) eine Zeitreihe ~30 min Messung + 2 h Vorhersage.
+  Werte sind mm je 5 min (× 12 = mm/h); Regen ab 0,1 mm/h. Anzeige: „Regnet jetzt – trocken
+  ab …“ bzw. „Regen ab 14:35 (in 40 min)“, Zeitstreifen, erwartete Menge; Radarkarte
+  (16 Bilder à 10 min, abspielbar) über den Feldpunkten. Alle 5 Minuten neu.
+- **Amtliche Warnungen** (WFS `dwd:Warnungen_Gemeinden`): eine Abfrage mit allen
+  Feldpunkten, Warnungen je Ereignis zusammengefasst mit Gemeinden und betroffenen Feldern,
+  Stufen Wetterwarnung / Markant / Unwetter / Extrem, Vorabinformationen.
+- **Startseite**: Wetter-Kachel zeigt Warnungen (ohne leichte Frostwarnung – Frost kommt
+  aus der eigenen Feldregel) und Regen in den nächsten 2 h; roter Hinweis oben bei
+  Unwetter (Stufe 3+). Lädt getrennt, die Startseite wartet nicht auf den DWD.
+
 ## Stufe 2 (später)
 
 Eigene Sensoren (Temperatur 5 cm + Feuchte) an den tiefsten Erdbeer-/Grünspargelfeldern;

@@ -3,11 +3,13 @@
 // Wetter & Frost (docs/wetter-konzept.md, Nutzer-Vorgabe 2026-11-28):
 // 48 h im Stundenraster je Vorhersagepunkt, feldgenaue Frostwarnung für
 // Erdbeeren in Blüte und Grünspargel in der Ernte, 10-Tage-Übersicht mit
-// Umschwüngen. Daten: DWD MOSMIX über tools/wetter-poller.
+// Umschwüngen. Daten: DWD MOSMIX über tools/wetter-poller; Warnungen und Regenradar
+// live vom DWD (components/WetterLive.tsx).
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CloudSun, Snowflake } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
+import WetterLive from "@/components/WetterLive";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
 import { darf } from "@/lib/rollen";
@@ -149,6 +151,8 @@ export default function WetterPage() {
           Noch keine Wetterdaten. Der Wetter-Abruf auf dem Server (tools/wetter-poller) muss einmal eingerichtet werden.
         </p>
       )}
+
+      {!laedt && felder.length > 0 && <WetterLive felder={felder} />}
 
       {/* ---- Frost ---------------------------------------------------------- */}
       <section className="card flex flex-col gap-2 p-4">
@@ -403,7 +407,8 @@ export default function WetterPage() {
       </section>
 
       <p className="text-xs text-neutral-500">
-        Quelle: Deutscher Wetterdienst (DWD), MOSMIX-Vorhersage, Open Data. Jedes Feld nutzt den nächstgelegenen DWD-Vorhersagepunkt
+        Quelle: Deutscher Wetterdienst (DWD), Open Data – MOSMIX-Vorhersage, Radarkomposit RV und amtliche Warnungen (Radar und
+        Warnungen werden beim Öffnen live beim DWD abgefragt). Jedes Feld nutzt den nächstgelegenen DWD-Vorhersagepunkt
         {felder.length > 0 && ` (Entfernung bis ${zahl(Math.max(...felder.map((f) => Number(f.entfernung_km ?? 0))))} km)`}.
       </p>
     </div>
