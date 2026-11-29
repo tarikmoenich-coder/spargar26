@@ -8,6 +8,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CloudSun, Snowflake } from "lucide-react";
+import { WetterSymbol } from "@/components/WetterWoche";
 import PageHeader from "@/components/PageHeader";
 import WetterLive from "@/components/WetterLive";
 import { getSupabaseClient } from "@/lib/supabase/client";
@@ -243,6 +244,7 @@ export default function WetterPage() {
       {tage.length > 0 && (
         <section className="card flex flex-col gap-2 p-4">
           <h2 className="font-semibold text-emerald-900">10 Tage – Überblick und Umschwünge</h2>
+          <p className="text-xs text-neutral-500">Symbole aus Bewölkung, Regen und Temperatur abgeleitet (Gewitter und Nebel erkennt die Vorhersage hier nicht).</p>
           <div className="overflow-x-auto">
             <table className="text-sm">
               <thead>
@@ -261,6 +263,7 @@ export default function WetterPage() {
                   return (
                     <tr key={t.datum} className={t.stunden < 20 ? "text-neutral-400" : ""}>
                       <td className="whitespace-nowrap font-medium">
+                        <WetterSymbol tag={t} className="mr-2 inline h-5 w-5 align-[-4px]" />
                         {tagKurz(t.datum)}
                         {t.stunden < 20 && <span className="ml-1 text-xs">(Rest)</span>}
                       </td>

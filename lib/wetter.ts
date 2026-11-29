@@ -68,6 +68,8 @@ export type WetterTag = {
   regen: number;
   sonne_h: number;
   regen_wahrsch_max: number | null;
+  wolken: number | null; // mittlere Bedeckung % tagsüber (8-18 Uhr), sonst ganzer Tag
+  wind_max: number | null; // m/s
   stunden: number;
 };
 
@@ -144,8 +146,66 @@ export function tageswerte(stunden: WetterStunde[]): WetterTag[] {
       regen: l.reduce((s, x) => s + Number(x.regen_mm ?? 0), 0),
       sonne_h: l.reduce((s, x) => s + Number(x.sonne_min ?? 0), 0) / 60,
       regen_wahrsch_max: max(l.map((x) => x.regen_wahrsch)),
+      wolken: mittel(tagsueber(l).map((x) => x.wolken_proz)),
+      wind_max: max(l.map((x) => x.wind_ms)),
       stunden: l.length,
     }));
+}
+
+function mittel(xs: (number | null)[]): number | null {
+  const v = xs.filter((x): x is number => x !== null).map(Number);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+// Stunden 8-18 Uhr Ortszeit; liegt davon nichts mehr in der Vorhersage
+// (heute abends), zählen alle übrigen Stunden.
+function tagsueber(l: WetterStunde[]): WetterStunde[] {
+  const t = l.filter((x) => {
+    const h = Number(new Date(x.zeit).toLocaleString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", hour12: false }));
+    return h >= 9 && h <= 18; // Zeitschritt = Ende der Stunde -> 8:00-18:00
+  });
+  return t.length > 0 ? t : l;
+}
+
+// Wetterbild für einen Tag - abgeleitet aus Bewölkung, Regen und
+// Temperatur (MOSMIX liefert uns kein Wetterkürzel). Gewitter/Nebel lassen
+// sich so nicht erkennen.
+export type WetterArt =
+  | "sonne"
+  | "heiter"
+  | "wolkig"
+  | "bedeckt"
+  | "schauer"
+  | "niesel"
+  | "regen"
+  | "starkregen"
+  | "schnee";
+
+export const WETTER_ART_TEXT: Record<WetterArt, string> = {
+  sonne: "Sonnig",
+  heiter: "Heiter",
+  wolkig: "Wolkig",
+  bedeckt: "Bedeckt",
+  schauer: "Schauer",
+  niesel: "Leichter Regen",
+  regen: "Regen",
+  starkregen: "Viel Regen",
+  schnee: "Schnee",
+};
+
+export function wetterArt(t: WetterTag): WetterArt {
+  const wolken = t.wolken ?? (t.stunden > 0 ? 100 - Math.min(100, (t.sonne_h / Math.max(1, t.stunden * 0.5)) * 100) : 50);
+  const nass = t.regen >= 0.5 && (t.regen_wahrsch_max ?? 100) >= 30;
+  if (nass) {
+    if (t.tmax !== null && t.tmax <= 2) return "schnee";
+    if (t.regen >= 10) return "starkregen";
+    if (t.regen < 3 && wolken < 75) return "schauer";
+    if (t.regen < 2) return "niesel";
+    return "regen";
+  }
+  if (wolken < 25) return "sonne";
+  if (wolken < 55) return "heiter";
+  if (wolken < 85) return "wolkig";
+  return "bedeckt";
 }
 
 // Umschwünge, die Ernte und Vertrieb betreffen (Schwellen siehe Konzept).
