@@ -280,6 +280,50 @@ export function wetterArt(t: WetterTag): WetterArt {
   return "bedeckt";
 }
 
+// Wetterbild für eine Stunde (Stundenansicht): aus ww, sonst aus Regen/Bewölkung.
+export function stundenArt(s: WetterStunde): WetterArt {
+  const c = s.ww == null ? null : Number(s.ww);
+  if (c !== null) {
+    if (c >= 95) return "gewitter";
+    if ((c >= 70 && c <= 79) || c === 85 || c === 86) return "schnee";
+    if (c === 68 || c === 69 || c === 83 || c === 84) return "schneeregen";
+    if (c === 56 || c === 57 || c === 66 || c === 67) return "glatteis";
+    if (c >= 80 && c <= 82) return "schauer";
+    if (c === 65) return "starkregen";
+    if (c >= 61 && c <= 64) return "regen";
+    if (c >= 50 && c <= 55) return "niesel";
+    if (c === 45 || c === 49) return "nebel";
+    if (c === 0) return "sonne";
+    if (c === 1) return "heiter";
+    if (c === 2) return "wolkig";
+    if (c === 3) return "bedeckt";
+  }
+  const regen = Number(s.regen_mm ?? 0);
+  if (regen >= 0.1) return regen >= 2 ? "regen" : "niesel";
+  const w = s.wolken_proz ?? 50;
+  return w < 25 ? "sonne" : w < 55 ? "heiter" : w < 85 ? "wolkig" : "bedeckt";
+}
+
+// Nacht? Grobe Sonnenstandsrechnung (Tageslänge aus der Deklination), reicht
+// für Mond- statt Sonnensymbol. zeit = Ende der Stunde -> Mitte der Stunde.
+export function istNacht(zeit: string, lat: number | null, lng: number | null): boolean {
+  const t = new Date(new Date(zeit).getTime() - 30 * 60e3);
+  const la = ((lat ?? 50) * Math.PI) / 180;
+  const start = Date.UTC(t.getUTCFullYear(), 0, 0);
+  const tagImJahr = Math.floor((t.getTime() - start) / 86400e3);
+  const dekl = ((23.44 * Math.PI) / 180) * Math.sin((2 * Math.PI * (284 + tagImJahr)) / 365);
+  const cosH = -Math.tan(la) * Math.tan(dekl);
+  const halbTag = cosH <= -1 ? 12 : cosH >= 1 ? 0 : (Math.acos(cosH) * 180) / Math.PI / 15; // Stunden
+  const mittagUtc = 12 - (lng ?? 9) / 15;
+  const h = t.getUTCHours() + t.getUTCMinutes() / 60;
+  return Math.abs(h - mittagUtc) > halbTag;
+}
+
+// Stunden eines Ortstags (Zeitschritt = Ende der Stunde)
+export function stundenVonTag(stunden: WetterStunde[], datum: string): WetterStunde[] {
+  return stunden.filter((s) => ortsDatum(new Date(new Date(s.zeit).getTime() - 60e3).toISOString()) === datum);
+}
+
 // Umschwünge, die Ernte und Vertrieb betreffen (Schwellen siehe Konzept).
 // Nur vollständige Tage (>= 20 Stunden), damit der angebrochene heutige Tag
 // keinen falschen "Sturz" erzeugt.

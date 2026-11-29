@@ -68,3 +68,11 @@ Zahl) – Größe bleibt, wie gewählt.
    bestehende Kacheln in drei Größen.
 2. Erntewirtschaft: Spargel, Spargelspinnen, Zuckermais, Erdbeeren.
 Beides zusammen in einem Branch, im Browser je Größe geprüft.
+
+## Eigene Reihenfolge (2026-11-29)
+
+- "Startseite anpassen": Kacheln ziehen (Maus) oder mit ‹ › verschieben (auch Handy).
+- Gespeichert in `profiles.startseite._reihenfolge` (Liste der Kachel-IDs) neben den Größen; keine Migration.
+- Nutzer-Entscheidung: Die eigene Reihenfolge gilt, rote Kacheln rücken im Alltag trotzdem nach oben.
+  Im Anpassen-Modus springt nichts. Neue Kacheln hängen hinten an.
+- „Automatisch anordnen“ verwirft die eigene Reihenfolge (zurück zu groß > mittel > klein, darin nach Dringlichkeit).
