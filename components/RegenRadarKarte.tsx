@@ -18,7 +18,10 @@ const RAND_LNG = 0.75;
 export default function RegenRadarKarte({ felder, referenz, kompakt = false }: { felder: PunktFeld[]; referenz: string | null; kompakt?: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  // Karte, deren "load" schon durch ist (Ebenen radar0..15 existieren)
+  const geladenRef = useRef<maplibregl.Map | null>(null);
   const [bereit, setBereit] = useState(false);
+  const [geladen, setGeladen] = useState<boolean[]>([]);
   const [bild, setBild] = useState(0);
   const [laeuft, setLaeuft] = useState(false);
 
@@ -89,7 +92,11 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
       const s = rahmen.sued - RAND_LAT;
       const o = rahmen.ost + RAND_LNG;
       const n = rahmen.nord + RAND_LAT;
-      zeiten.forEach((z, i) => {
+      // Reihenfolge des Ladens: ab "jetzt" in die Zukunft, die Vergangenheit
+      // zuletzt - der DWD braucht ~10 s je Bild, der Browser holt 6 parallel.
+      const ladeFolge = [...zeiten.keys()].sort((a, b) => (a < jetztIndex ? a + 100 : a) - (b < jetztIndex ? b + 100 : b));
+      ladeFolge.forEach((i) => {
+        const z = zeiten[i];
         map.addSource(`radar${i}`, {
           type: "image",
           url: radarBildUrl(z, w, s, o, n, 640),
@@ -143,6 +150,24 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
         map.getCanvas().style.cursor = "";
         popup.remove();
       });
+      // Ladefortschritt je Radarbild (Anzeige + Abspielen wartet aufs nächste)
+      const zaehlen = () => {
+        setGeladen(
+          zeiten.map((_, i) => {
+            try {
+              return !!map.getSource(`radar${i}`) && map.isSourceLoaded(`radar${i}`);
+            } catch {
+              return false;
+            }
+          })
+        );
+      };
+      map.on("sourcedata", (e) => {
+        if (e.sourceId?.startsWith("radar")) zaehlen();
+      });
+      map.on("idle", zaehlen);
+      zaehlen();
+      geladenRef.current = map;
       // Kachel: Quellenhinweis eingeklappt (über das i weiter erreichbar)
       if (kompakt) container.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       setBereit(true);
@@ -150,18 +175,18 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
     return () => {
       map.remove();
       mapRef.current = null;
+      geladenRef.current = null;
       setBereit(false);
+      setGeladen([]);
     };
   }, [rahmen, punkte, zeiten, kompakt]);
 
-  // sichtbares Bild umschalten. Wird die Karte gerade neu aufgebaut (z. B.
-  // weil die Radar-Messzeit nachgeladen wurde), ist "bereit" in diesem
-  // Durchlauf noch vom alten Kartenobjekt - deshalb zusätzlich prüfen, ob
-  // Stil und Ebenen der aktuellen Karte schon da sind (sonst: "Style is not
-  // done loading", Absturz der Startseite 2026-11-29).
+  // sichtbares Bild umschalten - nur auf einer Karte, deren "load" durch ist.
+  // (Nicht map.isStyleLoaded(): das ist auch false, solange irgendein Bild
+  // oder eine Kachel nachlädt - dann blieb der Film stehen, 2026-11-29.)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !bereit || !map.isStyleLoaded()) return;
+    if (!map || !bereit || geladenRef.current !== map) return;
     try {
       zeiten.forEach((_, i) => {
         if (map.getLayer(`radar${i}`)) map.setPaintProperty(`radar${i}`, "raster-opacity", i === bild ? 0.75 : 0);
@@ -171,12 +196,16 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
     }
   }, [bild, bereit, zeiten]);
 
-  // abspielen: 0,8 s je Bild, am Ende kurz stehen bleiben
+  // abspielen: 0,8 s je Bild, am Ende kurz stehen bleiben. Ist das nächste
+  // Bild noch nicht geladen, wird gewartet (sonst wäre es leer).
+  const bilderDa = geladen.filter(Boolean).length;
+  const alleDa = bilderDa >= zeiten.length;
+  const naechstesDa = geladen[(bild + 1) % zeiten.length] ?? false;
   useEffect(() => {
-    if (!laeuft) return;
+    if (!laeuft || !naechstesDa) return;
     const t = setTimeout(() => setBild((b) => (b + 1) % zeiten.length), bild === zeiten.length - 1 ? 2000 : 800);
     return () => clearTimeout(t);
-  }, [laeuft, bild, zeiten.length]);
+  }, [laeuft, naechstesDa, bild, zeiten.length]);
 
   if (!rahmen) return <p className="text-sm text-neutral-500">Keine Feldkoordinaten für die Karte.</p>;
 
@@ -208,6 +237,11 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
           className={`flex-1 ${kompakt ? "min-w-[60px]" : "min-w-[160px]"}`}
           aria-label="Zeitpunkt"
         />
+        {!alleDa && bereit && (
+          <span className="shrink-0 text-xs text-neutral-500" title="Die Radarbilder kommen vom DWD-Server, der für jedes Bild einige Sekunden braucht.">
+            Radar lädt {bilderDa}/{zeiten.length}
+          </span>
+        )}
         <span className={`shrink-0 tabular-nums ${kompakt ? "" : "w-40"} ${diffMin > 0 ? "text-blue-800" : "text-neutral-700"}`}>
           {zeit.toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" })}{" "}
           {kompakt
