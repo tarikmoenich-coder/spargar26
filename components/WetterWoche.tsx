@@ -7,10 +7,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Cloud,
   CloudDrizzle,
   CloudFog,
@@ -27,6 +28,7 @@ import {
   Droplets,
   Moon,
   Sun,
+  Thermometer,
   Wind,
   WindArrowDown,
   type LucideIcon,
@@ -114,16 +116,63 @@ function regenKurz(t: WetterTag): string {
   return t.regen_wahrsch_max !== null ? `${t.regen_wahrsch_max} %` : fmtMm(t.regen);
 }
 
-function Kopf({ icon: Icon, titel, ort }: { icon: LucideIcon; titel: string; ort: string | null }) {
+export type Modus = "temp" | "wind";
+
+// Umschalter Temperatur/Wind; Auswahl je Browser gemerkt (nur Komfort)
+function useModus(): [Modus, (m: Modus) => void] {
+  const [modus, setModus] = useState<Modus>("temp");
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("wetter7-modus") === "wind") setModus("wind");
+    } catch {
+      /* ohne Speicher: Temperatur */
+    }
+  }, []);
+  return [
+    modus,
+    (m) => {
+      setModus(m);
+      try {
+        localStorage.setItem("wetter7-modus", m);
+      } catch {
+        /* egal */
+      }
+    },
+  ];
+}
+
+function Kopf({ ort, modus, onModus }: { ort: string | null; modus?: Modus; onModus?: (m: Modus) => void }) {
   return (
     <div className="flex items-center gap-2">
       <span className="rounded-lg bg-sky-50 p-2 text-sky-700">
-        <Icon className="h-4 w-4" />
+        {modus === "wind" ? <Wind className="h-4 w-4" /> : <CloudSun className="h-4 w-4" />}
       </span>
-      <h2 className="font-semibold text-neutral-900">{titel}</h2>
-      {ort && <span className="truncate text-xs text-neutral-500">{ort}</span>}
-      <Link href="/wetter" className="ml-auto inline-flex shrink-0 items-center gap-1 text-sm font-medium text-emerald-700 hover:underline">
-        Details <ArrowRight className="h-3.5 w-3.5" />
+      <h2 className="whitespace-nowrap font-semibold text-neutral-900">7-Tage-Wetter</h2>
+      {ort && <span className="hidden truncate text-xs text-neutral-500 sm:inline">{ort}</span>}
+      {onModus && (
+        <div role="radiogroup" aria-label="Ansicht" className="ml-auto inline-flex shrink-0 overflow-hidden rounded-lg border border-linie text-xs">
+          {(
+            [
+              ["temp", "Wetter", Thermometer],
+              ["wind", "Wind", Wind],
+            ] as const
+          ).map(([m, text, Icon]) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={modus === m}
+              onClick={() => onModus(m)}
+              className={`flex items-center gap-1 px-2 py-1 font-medium ${modus === m ? "bg-sky-600 text-white" : "text-neutral-600 hover:bg-sky-50"}`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+      <Link href="/wetter" title="Details: Radar, 48 Stunden, 10 Tage" className={`${onModus ? "" : "ml-auto"} inline-flex shrink-0 items-center gap-1 text-sm font-medium text-emerald-700 hover:underline`}>
+        <span className={onModus ? "hidden sm:inline" : ""}>Details</span> <ArrowRight className="h-3.5 w-3.5" />
       </Link>
     </div>
   );
@@ -131,10 +180,26 @@ function Kopf({ icon: Icon, titel, ort }: { icon: LucideIcon; titel: string; ort
 
 type Props = { tage: WetterTag[]; heute: string; ort: string | null; laedt?: boolean; fehler?: string | null };
 
-function Rahmen({ children, ort, leer, laedt, fehler }: { children: React.ReactNode; ort: string | null; leer: boolean; laedt?: boolean; fehler?: string | null }) {
+function Rahmen({
+  children,
+  ort,
+  leer,
+  laedt,
+  fehler,
+  modus,
+  onModus,
+}: {
+  children: React.ReactNode;
+  ort: string | null;
+  leer: boolean;
+  laedt?: boolean;
+  fehler?: string | null;
+  modus?: Modus;
+  onModus?: (m: Modus) => void;
+}) {
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-linie bg-white p-5 shadow-card">
-      <Kopf icon={CloudSun} titel="7-Tage-Wetter" ort={ort} />
+      <Kopf ort={ort} modus={modus} onModus={onModus} />
       {fehler ? (
         <p className="mt-2 text-sm text-beere-700" title={fehler}>
           Konnte nicht geladen werden.
@@ -150,17 +215,32 @@ function Rahmen({ children, ort, leer, laedt, fehler }: { children: React.ReactN
   );
 }
 
+// Pfeil in die Richtung, in die der Wind weht (DWD-Richtung = woher)
+function WindPfeil({ grad, className = "h-3.5 w-3.5" }: { grad: number | null | undefined; className?: string }) {
+  if (grad === null || grad === undefined) return <span className={`inline-block ${className}`} />;
+  return <ArrowUp className={`${className} shrink-0 text-sky-700`} style={{ transform: `rotate(${(Number(grad) + 180) % 360}deg)` }} aria-label={`Wind aus ${himmelsrichtung(grad)}`} />;
+}
+
+const kmhZahl = (ms: number | null | undefined) => (ms == null ? null : Math.round(Number(ms) * 3.6));
+
 // Mittlere Kachel: eine Zeile je Tag, Temperaturspanne als Balken über die
 // Spanne der ganzen Woche (wie iOS/Android-Wetter).
 export function WetterWocheListe({ tage, heute, ort, laedt, fehler }: Props) {
+  const [modus, setModus] = useModus();
   const woche = wocheTage(tage, heute);
+  if (modus === "wind")
+    return (
+      <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
+        <WindListe woche={woche} heute={heute} />
+      </Rahmen>
+    );
   const mins = woche.map((t) => t.tmin).filter((x): x is number => x !== null);
   const maxs = woche.map((t) => t.tmax).filter((x): x is number => x !== null);
   const lo = mins.length ? Math.min(...mins) : 0;
   const hi = maxs.length ? Math.max(...maxs) : 1;
   const span = Math.max(1, hi - lo);
   return (
-    <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler}>
+    <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
       <ul className="mt-1 flex min-h-0 flex-1 flex-col justify-between divide-y divide-linie text-sm">
         {woche.map((t) => {
           const von = t.tmin === null ? 0 : ((t.tmin - lo) / span) * 100;
@@ -201,12 +281,13 @@ type GrafikProps = Props & { stunden?: WetterStunde[]; lat?: number | null; lng?
 
 export function WetterWocheGrafik({ tage, stunden = [], lat = null, lng = null, heute, ort, laedt, fehler }: GrafikProps) {
   const [offen, setOffen] = useState<string | null>(null);
+  const [modus, setModus] = useModus();
   const woche = wocheTage(tage, heute);
   const n = woche.length;
   const tagStunden = offen ? stundenVonTag(stunden, offen) : [];
   const offenerTag = woche.find((t) => t.datum === offen);
   return (
-    <Rahmen ort={ort} leer={n === 0} laedt={laedt} fehler={fehler}>
+    <Rahmen ort={ort} leer={n === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
       <div className="mt-3 flex min-h-0 flex-1 flex-col pl-4">
         <div className="grid" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
           {woche.map((t) => (
@@ -227,7 +308,13 @@ export function WetterWocheGrafik({ tage, stunden = [], lat = null, lng = null, 
           ))}
         </div>
         {offenerTag && tagStunden.length > 0 ? (
-          <StundenAnsicht stunden={tagStunden} lat={lat} lng={lng} titel={`${tagName(offenerTag.datum, heute)} ${datumKurz(offenerTag.datum)}`} onZu={() => setOffen(null)} />
+          modus === "wind" ? (
+            <StundenWind stunden={tagStunden} titel={`${tagName(offenerTag.datum, heute)} ${datumKurz(offenerTag.datum)}`} onZu={() => setOffen(null)} />
+          ) : (
+            <StundenAnsicht stunden={tagStunden} lat={lat} lng={lng} titel={`${tagName(offenerTag.datum, heute)} ${datumKurz(offenerTag.datum)}`} onZu={() => setOffen(null)} />
+          )
+        ) : modus === "wind" ? (
+          <WochenWind woche={woche} />
         ) : (
           <WochenKurve woche={woche} />
         )}
@@ -470,6 +557,199 @@ function StundenAnsicht({ stunden, lat, lng, titel, onZu }: { stunden: WetterStu
           <span className="inline-block h-0.5 w-3 bg-amber-500" /> Temperatur
         </span>
       </Legende>
+    </>
+  );
+}
+
+// ---- Wind -------------------------------------------------------------------
+const FARBE_WIND = "#0284c7";
+const FARBE_BOEE = "#ea580c";
+
+// Hilfslinien bei 50 und 75 km/h (Böen gelb/rot), wenn im Bild
+function Schwellen({ y, max }: { y: (kmh: number) => number; max: number }) {
+  return (
+    <>
+      {[50, 75]
+        .filter((g) => g <= max)
+        .map((g) => (
+          <div key={g} className={`absolute inset-x-0 border-t border-dashed ${g === 75 ? "border-beere-300" : "border-amber-300"}`} style={{ top: `${y(g)}%` }}>
+            <span className={`absolute -top-3 right-0 text-[10px] ${g === 75 ? "text-beere-600" : "text-amber-600"}`}>{g}</span>
+          </div>
+        ))}
+    </>
+  );
+}
+
+function WindLegende({ children }: { children?: React.ReactNode }) {
+  return (
+    <p className="-ml-4 mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-neutral-500">
+      {children}
+      <span className="flex items-center gap-1">
+        <span className="inline-block h-0.5 w-3" style={{ background: FARBE_WIND }} /> Wind (Mittel)
+      </span>
+      <span className="flex items-center gap-1">
+        <svg width="14" height="4" aria-hidden>
+          <line x1="0" y1="2" x2="14" y2="2" stroke={FARBE_BOEE} strokeWidth="2" strokeDasharray="3 2" />
+        </svg>
+        Böen
+      </span>
+      <span>km/h · Pfeil = wohin der Wind weht · Linien 50/75 km/h</span>
+    </p>
+  );
+}
+
+function WochenWind({ woche }: { woche: WetterTag[] }) {
+  const n = woche.length;
+  const max = Math.max(30, ...woche.map((t) => kmhZahl(t.boeen_max) ?? kmhZahl(t.wind_max) ?? 0));
+  const y = (kmh: number) => 18 + (1 - kmh / max) * 70;
+  const x = (i: number) => ((i + 0.5) / Math.max(1, n)) * 100;
+  const linie = (feld: "wind_max" | "boeen_max") =>
+    woche
+      .map((t, i) => (kmhZahl(t[feld]) === null ? null : `${x(i)},${y(kmhZahl(t[feld]) as number)}`))
+      .filter(Boolean)
+      .join(" ");
+  return (
+    <>
+      <div className="relative mt-1 min-h-[90px] flex-1" role="img" aria-label="Wind und Böen je Tag">
+        <Schwellen y={y} max={max} />
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
+          <polyline points={linie("boeen_max")} fill="none" stroke={FARBE_BOEE} strokeWidth={1.75} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+          <polyline points={linie("wind_max")} fill="none" stroke={FARBE_WIND} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        </svg>
+        {woche.map((t, i) => {
+          const b = kmhZahl(t.boeen_max);
+          const w = kmhZahl(t.wind_max);
+          return (
+            <div key={t.datum}>
+              {b !== null && (
+                <span
+                  className={`absolute -translate-x-1/2 -translate-y-[130%] text-sm tabular-nums ${BOEEN_FARBE[boeenStufe(t.boeen_max)] || "font-semibold text-neutral-900"}`}
+                  style={{ left: `${x(i)}%`, top: `${y(b)}%` }}
+                >
+                  {b}
+                </span>
+              )}
+              {w !== null && (
+                <>
+                  <span className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white" style={{ left: `${x(i)}%`, top: `${y(w)}%`, background: FARBE_WIND }} />
+                  <span className="absolute -translate-x-1/2 translate-y-[30%] text-xs tabular-nums text-sky-800" style={{ left: `${x(i)}%`, top: `${y(w)}%` }}>
+                    {w}
+                  </span>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 grid border-t border-linie pt-1" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
+        {woche.map((t) => (
+          <div key={t.datum} className="flex items-center justify-center gap-1 text-xs font-medium text-neutral-700" title={`Vorherrschend aus ${himmelsrichtung(t.wind_richtung) || "–"}`}>
+            <WindPfeil grad={t.wind_richtung} />
+            {himmelsrichtung(t.wind_richtung) || "–"}
+          </div>
+        ))}
+      </div>
+      <WindLegende />
+    </>
+  );
+}
+
+function StundenWind({ stunden, titel, onZu }: { stunden: WetterStunde[]; titel: string; onZu: () => void }) {
+  const m = stunden.length;
+  const x = (i: number) => 5 + ((i + 0.5) / Math.max(1, m)) * 90;
+  const max = Math.max(30, ...stunden.map((s) => kmhZahl(s.boeen_ms) ?? kmhZahl(s.wind_ms) ?? 0));
+  const y = (kmh: number) => 16 + (1 - kmh / max) * 72;
+  const linie = (feld: "wind_ms" | "boeen_ms") =>
+    stunden
+      .map((s, i) => (kmhZahl(s[feld]) === null ? null : `${x(i)},${y(kmhZahl(s[feld]) as number)}`))
+      .filter(Boolean)
+      .join(" ");
+  const marken = stunden.map((s, i) => ({ s, i, h: stundeBeginn(s.zeit) })).filter((z) => z.h % 3 === 0);
+  return (
+    <>
+      <div className="relative mt-1 h-4 text-[11px] leading-4 tabular-nums text-neutral-500">
+        {marken.map(({ s, i, h }) => (
+          <span key={s.zeit} className="absolute -translate-x-1/2" style={{ left: `${x(i)}%` }}>
+            {String(h).padStart(2, "0")}
+          </span>
+        ))}
+      </div>
+      <div className="relative h-5">
+        {marken.map(({ s, i }) => (
+          <span key={s.zeit} className="absolute -translate-x-1/2" style={{ left: `${x(i)}%` }} title={`aus ${himmelsrichtung(s.wind_richtung) || "–"}`}>
+            <WindPfeil grad={s.wind_richtung} className="h-4 w-4" />
+          </span>
+        ))}
+      </div>
+      <div className="relative min-h-[70px] flex-1" role="img" aria-label="Wind und Böen je Stunde">
+        <Schwellen y={y} max={max} />
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
+          <polyline points={linie("boeen_ms")} fill="none" stroke={FARBE_BOEE} strokeWidth={1.75} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+          <polyline points={linie("wind_ms")} fill="none" stroke={FARBE_WIND} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        </svg>
+        {marken.map(({ s, i }) => {
+          const b = kmhZahl(s.boeen_ms);
+          return b === null ? null : (
+            <span
+              key={s.zeit}
+              className={`absolute -translate-x-1/2 -translate-y-[125%] text-xs tabular-nums ${BOEEN_FARBE[boeenStufe(s.boeen_ms ?? null)] || "font-semibold text-neutral-900"}`}
+              style={{ left: `${x(i)}%`, top: `${y(b)}%` }}
+            >
+              {b}
+            </span>
+          );
+        })}
+      </div>
+      <WertZeile
+        Icon={Wind}
+        farbe="text-sky-600"
+        titel="Wind: Richtung und Stundenmittel in km/h"
+        werte={marken.map(({ s, i }) => ({ key: s.zeit, x: x(i), text: `${himmelsrichtung(s.wind_richtung)} ${kmhZahl(s.wind_ms) ?? "–"}`.trim() }))}
+      />
+      <WertZeile
+        Icon={WindArrowDown}
+        farbe="text-orange-600"
+        titel="Böen in km/h"
+        werte={marken.map(({ s, i }) => ({ key: s.zeit, x: x(i), text: String(kmhZahl(s.boeen_ms) ?? "–"), klasse: BOEEN_FARBE[boeenStufe(s.boeen_ms ?? null)] }))}
+      />
+      <WindLegende>
+        <button type="button" onClick={onZu} className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline">
+          <ArrowLeft className="h-3 w-3" /> Woche
+        </button>
+        <span className="font-medium text-neutral-700">Stunden {titel}</span>
+      </WindLegende>
+    </>
+  );
+}
+
+// Mittlere Kachel, Wind: Richtung, Mittel bis Böe als Balken (0 bis stärkste
+// Böe der Woche), Böe farbig ab 50/75 km/h.
+function WindListe({ woche, heute }: { woche: WetterTag[]; heute: string }) {
+  const max = Math.max(30, ...woche.map((t) => kmhZahl(t.boeen_max) ?? kmhZahl(t.wind_max) ?? 0));
+  return (
+    <>
+      <ul className="mt-1 flex min-h-0 flex-1 flex-col justify-between divide-y divide-linie text-sm">
+        {woche.map((t) => {
+          const w = kmhZahl(t.wind_max);
+          const b = kmhZahl(t.boeen_max);
+          return (
+            <li key={t.datum} className="flex items-center gap-2 py-1" title={tooltip(t)}>
+              <span className={`w-11 shrink-0 ${t.datum === heute ? "font-semibold" : "font-medium"}`}>{tagName(t.datum, heute)}</span>
+              <WindPfeil grad={t.wind_richtung} className="h-4 w-4" />
+              <span className="w-7 shrink-0 text-xs font-medium text-neutral-600">{himmelsrichtung(t.wind_richtung)}</span>
+              <span className="w-7 shrink-0 text-right tabular-nums text-sky-800">{w ?? "–"}</span>
+              <span className="relative h-1.5 min-w-[40px] flex-1 rounded-full bg-neutral-100">
+                {w !== null && <span className="absolute inset-y-0 left-0 rounded-full bg-sky-500" style={{ width: `${(w / max) * 100}%` }} />}
+                {b !== null && w !== null && b > w && (
+                  <span className="absolute inset-y-0 rounded-r-full bg-orange-300" style={{ left: `${(w / max) * 100}%`, width: `${((b - w) / max) * 100}%` }} />
+                )}
+              </span>
+              <span className={`w-8 shrink-0 text-right tabular-nums ${BOEEN_FARBE[boeenStufe(t.boeen_max)] || "font-medium"}`}>{b ?? "–"}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-1 text-[11px] text-neutral-500">km/h: Mittel (blau) bis Böe (orange); gelb ab 50, rot ab 75 km/h</p>
     </>
   );
 }
