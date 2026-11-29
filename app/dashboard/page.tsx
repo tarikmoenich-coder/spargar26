@@ -50,7 +50,8 @@ import { saisonVon, tagesplanDatenLaden } from "@/lib/tagesplanLaden";
 import { ARTEN } from "@/components/VorschlagKnopf";
 import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnungenLaden, type DwdWarnung, type RegenLage } from "@/lib/dwdLive";
 import { regenText } from "@/components/WetterLive";
-import { KULTUR_TEXT, fmtGrad, fmtMm, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterLaden, type FrostNacht, type Umschwung, type WetterTag } from "@/lib/wetter";
+import { WetterWocheGrafik, WetterWocheListe, wetterIcon, wocheTage } from "@/components/WetterWoche";
+import { KULTUR_TEXT, WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWindVoll, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterArt, wetterLaden, type FrostNacht, type Umschwung, type WetterTag } from "@/lib/wetter";
 import { Begruessung, KleinKachel, ListenKarte, Ring, type Eintrag } from "@/components/Uebersicht";
 import {
   UNTERKUNFT_MANGEL_SCHWERE_LABELS,
@@ -1223,6 +1224,40 @@ export default function DashboardPage() {
           link={{ href: "/wetter", text: "Radar, 48 Stunden & 10 Tage" }}
         />
       ),
+    });
+  }
+
+  // 7-Tage-Wetter (Nutzer-Wunsch 2026-11-29): wie in Wetter-Apps, eigene Kachel
+  if (sieht.wetter) {
+    const w = d.wetter;
+    const woche = wocheTage(w.tage, heute);
+    const erster = woche[0];
+    kacheln.push({
+      id: "wetter7",
+      titel: "7-Tage-Wetter",
+      ton: "ruhig",
+      klein: () => (
+        <KleinKachel
+          icon={erster ? wetterIcon(erster) : CloudSun}
+          farbe="blau"
+          titel={erster ? `${erster.datum === heute ? "Heute" : "Morgen"} · ${WETTER_ART_TEXT[wetterArt(erster)]}` : "7-Tage-Wetter"}
+          zahl={erster?.tmax != null ? `${Math.round(erster.tmax)}° / ${Math.round(erster.tmin ?? erster.tmax)}°` : "–"}
+          unter={
+            erster
+              ? `${fmtSonne(erster.sonne_h)} Sonne · Wind ${fmtWindVoll(erster)} · Taupunkt ${erster.td_min === null ? "–" : `${Math.round(erster.td_min)}°`}`
+              : "keine Daten"
+          }
+          href="/wetter"
+          laedt={laedt}
+          fehler={fehler.wetter}
+        />
+      ),
+      liste: (g) =>
+        g === "G" ? (
+          <WetterWocheGrafik tage={w.tage} heute={heute} ort={w.ort} laedt={laedt} fehler={fehler.wetter} />
+        ) : (
+          <WetterWocheListe tage={w.tage} heute={heute} ort={w.ort} laedt={laedt} fehler={fehler.wetter} />
+        ),
     });
   }
 

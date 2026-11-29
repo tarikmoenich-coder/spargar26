@@ -8,6 +8,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CloudSun, Snowflake } from "lucide-react";
+import { WetterSymbol } from "@/components/WetterWoche";
 import PageHeader from "@/components/PageHeader";
 import WetterLive from "@/components/WetterLive";
 import { getSupabaseClient } from "@/lib/supabase/client";
@@ -22,6 +23,9 @@ import {
   ortsDatum,
   ortsStunde,
   tageswerte,
+  fmtWindVoll,
+  boeenStufe,
+  himmelsrichtung,
   umschwuenge,
   veraltet,
   wetterLaden,
@@ -229,7 +233,17 @@ export default function WetterPage() {
                 <Zeile titel="Regen-Wahrsch. %" raster={raster} wert={(s) => zahl(s.regen_wahrsch, 0)} farbe={(s) => ((s.regen_wahrsch ?? 0) >= 50 ? "text-sky-700" : "text-neutral-400")} />
                 <Zeile titel="Sonne min" raster={raster} wert={(s) => (s.sonne_min ? zahl(s.sonne_min, 0) : "·")} farbe={(s) => ((s.sonne_min ?? 0) >= 30 ? "bg-yellow-100" : (s.sonne_min ?? 0) > 0 ? "bg-yellow-50" : "")} />
                 <Zeile titel="Bewölkung %" raster={raster} wert={(s) => zahl(s.wolken_proz, 0)} farbe={() => "text-neutral-500"} />
-                <Zeile titel="Wind m/s" raster={raster} wert={(s) => zahl(s.wind_ms)} farbe={() => "text-neutral-500"} />
+                <Zeile titel="Wind km/h" raster={raster} wert={(s) => (s.wind_ms === null ? "–" : String(Math.round(s.wind_ms * 3.6)))} farbe={() => "text-neutral-500"} />
+                <Zeile
+                  titel="Böen km/h"
+                  raster={raster}
+                  wert={(s) => (s.boeen_ms == null ? "–" : String(Math.round(s.boeen_ms * 3.6)))}
+                  farbe={(s) => {
+                    const st = boeenStufe(s.boeen_ms ?? null);
+                    return st === "rot" ? "bg-beere-50 font-semibold text-beere-700" : st === "gelb" ? "bg-amber-50 text-amber-700" : "text-neutral-500";
+                  }}
+                />
+                <Zeile titel="Windrichtung" raster={raster} wert={(s) => himmelsrichtung(s.wind_richtung) || "–"} farbe={() => "text-neutral-500"} />
               </tbody>
             </table>
           </div>
@@ -243,6 +257,7 @@ export default function WetterPage() {
       {tage.length > 0 && (
         <section className="card flex flex-col gap-2 p-4">
           <h2 className="font-semibold text-emerald-900">10 Tage – Überblick und Umschwünge</h2>
+          <p className="text-xs text-neutral-500">Symbole aus dem DWD-Wetterkürzel (Gewitter, Schnee, Nebel …) und Bewölkung/Regen. Wind = höchstes Stundenmittel, Böen = stärkste Böe; gelb ab 50 km/h, rot ab 75 km/h.</p>
           <div className="overflow-x-auto">
             <table className="text-sm">
               <thead>
@@ -252,6 +267,8 @@ export default function WetterPage() {
                   <th className="text-right">Boden min</th>
                   <th className="text-right">Regen</th>
                   <th className="text-right">Sonne</th>
+                  <th className="text-right" title="Vorherrschende Richtung, höchstes Stundenmittel und stärkste Böe">Wind / Böen</th>
+                  <th className="text-right">Taupunkt min / max</th>
                   <th>Hinweise</th>
                 </tr>
               </thead>
@@ -261,6 +278,7 @@ export default function WetterPage() {
                   return (
                     <tr key={t.datum} className={t.stunden < 20 ? "text-neutral-400" : ""}>
                       <td className="whitespace-nowrap font-medium">
+                        <WetterSymbol tag={t} className="mr-2 inline h-5 w-5 align-[-4px]" />
                         {tagKurz(t.datum)}
                         {t.stunden < 20 && <span className="ml-1 text-xs">(Rest)</span>}
                       </td>
@@ -270,6 +288,10 @@ export default function WetterPage() {
                       <td className={`text-right tabular-nums ${t.t5min !== null && t.t5min <= 0 ? "font-semibold text-beere-700" : ""}`}>{fmtGrad(t.t5min)}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">{t.regen > 0.05 ? fmtMm(t.regen) : "–"}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">{zahl(t.sonne_h)} h</td>
+                      <td className={`whitespace-nowrap text-right tabular-nums ${boeenStufe(t.boeen_max) === "rot" ? "font-semibold text-beere-700" : boeenStufe(t.boeen_max) === "gelb" ? "text-amber-700" : ""}`}>{fmtWindVoll(t)}</td>
+                      <td className="whitespace-nowrap text-right tabular-nums">
+                        {zahl(t.td_min)} / {zahl(t.td_max)} °C
+                      </td>
                       <td className="text-xs">
                         {h.map((x) => (
                           <span key={x.art} className={`mr-1 inline-block rounded px-1.5 py-0.5 ${x.art === "frost" || x.art === "sturz" ? "bg-beere-50 text-beere-800" : x.art === "hitze" || x.art === "waerme" ? "bg-orange-50 text-orange-800" : "bg-sky-50 text-sky-800"}`}>
