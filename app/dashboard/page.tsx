@@ -51,7 +51,7 @@ import { ARTEN } from "@/components/VorschlagKnopf";
 import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnungenLaden, type DwdWarnung, type RegenLage } from "@/lib/dwdLive";
 import { regenText } from "@/components/WetterLive";
 import { WetterWocheGrafik, WetterWocheListe, wetterIcon, wocheTage } from "@/components/WetterWoche";
-import { KULTUR_TEXT, WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWind, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterArt, wetterLaden, type FrostNacht, type Umschwung, type WetterTag } from "@/lib/wetter";
+import { KULTUR_TEXT, WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWindVoll, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterArt, wetterLaden, type FrostNacht, type Umschwung, type WetterTag } from "@/lib/wetter";
 import { Begruessung, KleinKachel, ListenKarte, Ring, type Eintrag } from "@/components/Uebersicht";
 import {
   UNTERKUNFT_MANGEL_SCHWERE_LABELS,
@@ -1244,7 +1244,7 @@ export default function DashboardPage() {
           zahl={erster?.tmax != null ? `${Math.round(erster.tmax)}° / ${Math.round(erster.tmin ?? erster.tmax)}°` : "–"}
           unter={
             erster
-              ? `${fmtSonne(erster.sonne_h)} Sonne · Wind ${fmtWind(erster.wind_max)} · Taupunkt ${erster.td_min === null ? "–" : `${Math.round(erster.td_min)}°`}`
+              ? `${fmtSonne(erster.sonne_h)} Sonne · Wind ${fmtWindVoll(erster)} · Taupunkt ${erster.td_min === null ? "–" : `${Math.round(erster.td_min)}°`}`
               : "keine Daten"
           }
           href="/wetter"

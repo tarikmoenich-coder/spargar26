@@ -1,4 +1,5 @@
-// 7-Tage-Wetter wie in Wetter-Apps: Piktogramm je Tag, Min/Max und Regen.
+// 7-Tage-Wetter wie in Wetter-Apps: Piktogramm je Tag, Min/Max, Regen,
+// Sonne, Wind mit Böen und Richtung, Taupunkt.
 // Liste (mittlere Kachel), Spalten mit Temperaturkurve (große Kachel) und
 // das Symbol allein (kleine Kachel, /wetter). Daten: tageswerte() aus
 // lib/wetter.ts (DWD MOSMIX am Hauptort).
@@ -8,6 +9,9 @@ import {
   ArrowRight,
   Cloud,
   CloudDrizzle,
+  CloudFog,
+  CloudHail,
+  CloudLightning,
   CloudRain,
   CloudRainWind,
   CloudSnow,
@@ -17,9 +21,10 @@ import {
   Droplets,
   Sun,
   Wind,
+  WindArrowDown,
   type LucideIcon,
 } from "lucide-react";
-import { WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWind, wetterArt, type WetterArt, type WetterTag } from "@/lib/wetter";
+import { WETTER_ART_TEXT, boeenStufe, fmtGrad, fmtMm, fmtSonne, fmtWindVoll, himmelsrichtung, wetterArt, type WetterArt, type WetterTag } from "@/lib/wetter";
 
 const SYMBOL: Record<WetterArt, { Icon: LucideIcon; farbe: string }> = {
   sonne: { Icon: Sun, farbe: "text-amber-500" },
@@ -31,7 +36,13 @@ const SYMBOL: Record<WetterArt, { Icon: LucideIcon; farbe: string }> = {
   regen: { Icon: CloudRain, farbe: "text-sky-700" },
   starkregen: { Icon: CloudRainWind, farbe: "text-blue-800" },
   schnee: { Icon: CloudSnow, farbe: "text-sky-400" },
+  nebel: { Icon: CloudFog, farbe: "text-neutral-400" },
+  schneeregen: { Icon: CloudSnow, farbe: "text-sky-600" },
+  glatteis: { Icon: CloudHail, farbe: "text-indigo-600" },
+  gewitter: { Icon: CloudLightning, farbe: "text-violet-600" },
 };
+
+const BOEEN_FARBE = { ruhig: "", gelb: "font-medium text-amber-700", rot: "font-semibold text-beere-700" } as const;
 
 export function wetterIcon(t: WetterTag): LucideIcon {
   return SYMBOL[wetterArt(t)].Icon;
@@ -64,7 +75,9 @@ function tooltip(t: WetterTag): string {
     `${fmtGrad(t.tmin)} bis ${fmtGrad(t.tmax)}`,
     `Regen ${t.regen > 0.05 ? fmtMm(t.regen) : "keiner"}${t.regen_wahrsch_max !== null ? ` (Wahrscheinlichkeit bis ${t.regen_wahrsch_max} %)` : ""}`,
     `Sonne ${fmtSonne(t.sonne_h)}`,
-    t.wind_max !== null ? `Wind bis ${fmtWind(t.wind_max)} (Stundenmittel)` : "",
+    t.wind_max !== null ? `Wind ${fmtWindVoll(t)} (Stundenmittel bzw. stärkste Böe)` : "",
+    t.ww?.hagel ? "Hagel möglich" : "",
+    t.ww && t.ww.nebel_h > 0 ? `Nebel ${t.ww.nebel_h} Std. tagsüber` : "",
     t.td_min !== null ? `Taupunkt ${fmtGrad(t.td_min)} bis ${fmtGrad(t.td_max)}` : "",
     t.t5min !== null ? `Boden (5 cm) min ${fmtGrad(t.t5min)}` : "",
   ]
@@ -144,10 +157,10 @@ export function WetterWocheListe({ tage, heute, ort, laedt, fehler }: Props) {
               </span>
               <span className="w-8 shrink-0 text-right font-medium tabular-nums">{grad(t.tmax)}</span>
               </div>
-              <div className="flex items-center gap-3 pl-[4.5rem] text-[11px] leading-[14px] tabular-nums text-neutral-500">
+              <div className="flex items-center gap-2.5 overflow-hidden pl-[4.5rem] text-[11px] leading-[14px] tabular-nums text-neutral-500">
                 <span className="flex items-center gap-0.5"><Sun className="h-3 w-3 text-amber-500" />{fmtSonne(t.sonne_h)}</span>
-                <span className="flex items-center gap-0.5"><Wind className="h-3 w-3 text-neutral-400" />{fmtWind(t.wind_max)}</span>
-                <span className="flex items-center gap-0.5"><Droplets className="h-3 w-3 text-sky-500" />Td {grad(t.td_min)}</span>
+                <span className={`flex items-center gap-0.5 whitespace-nowrap ${BOEEN_FARBE[boeenStufe(t.boeen_max)]}`}><Wind className="h-3 w-3 text-neutral-400" />{fmtWindVoll(t)}</span>
+                <span className="flex items-center gap-0.5 whitespace-nowrap"><Droplets className="h-3 w-3 text-sky-500" />Td {grad(t.td_min)}</span>
               </div>
             </li>
           );
@@ -178,7 +191,7 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
   const regenMax = Math.max(5, ...woche.map((t) => t.regen));
   return (
     <Rahmen ort={ort} leer={n === 0} laedt={laedt} fehler={fehler}>
-      <div className="mt-3 flex min-h-0 flex-1 flex-col">
+      <div className="mt-3 flex min-h-0 flex-1 flex-col pl-4">
         <div className="grid" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
           {woche.map((t) => (
             <div key={t.datum} className="flex flex-col items-center gap-1 text-center" title={tooltip(t)}>
@@ -191,7 +204,7 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
           ))}
         </div>
 
-        <div className="relative mt-1 min-h-[84px] flex-1" aria-label="Temperaturverlauf: Höchst- und Tiefstwerte je Tag" role="img">
+        <div className="relative mt-1 min-h-[76px] flex-1" aria-label="Temperaturverlauf: Höchst- und Tiefstwerte je Tag" role="img">
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
             <polyline points={linie("tmax")} fill="none" stroke="#f59e0b" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
             <polyline points={linie("tmin")} fill="none" stroke="#38bdf8" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
@@ -233,19 +246,20 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
         </div>
         {(
           [
-            { Icon: Sun, farbe: "text-amber-500", titel: "Sonnenstunden", wert: (t: WetterTag) => `${sonneKurz(t.sonne_h)} h` },
-            { Icon: Wind, farbe: "text-neutral-400", titel: "Wind, höchstes Stundenmittel in km/h", wert: (t: WetterTag) => windKurz(t.wind_max) },
-            { Icon: Droplets, farbe: "text-sky-500", titel: "Taupunkt, Tiefstwert", wert: (t: WetterTag) => grad(t.td_min) },
+            { Icon: Sun, farbe: "text-amber-500", titel: "Sonnenstunden", wert: (t: WetterTag) => `${sonneKurz(t.sonne_h)} h`, klasse: () => "" },
+            { Icon: Wind, farbe: "text-neutral-400", titel: "Wind: vorherrschende Richtung und höchstes Stundenmittel in km/h", wert: (t: WetterTag) => `${himmelsrichtung(t.wind_richtung)} ${windKurz(t.wind_max)}`.trim(), klasse: () => "" },
+            { Icon: WindArrowDown, farbe: "text-neutral-500", titel: "Böen: stärkste Böe in km/h", wert: (t: WetterTag) => windKurz(t.boeen_max), klasse: (t: WetterTag) => BOEEN_FARBE[boeenStufe(t.boeen_max)] },
+            { Icon: Droplets, farbe: "text-sky-500", titel: "Taupunkt, Tiefstwert", wert: (t: WetterTag) => grad(t.td_min), klasse: () => "" },
           ] as const
         ).map((z) => (
           <div key={z.titel} className="relative grid text-[11px] leading-4 tabular-nums text-neutral-600" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }} title={z.titel}>
-            <z.Icon className={`absolute left-0 top-0.5 h-3 w-3 ${z.farbe}`} />
+            <z.Icon className={`absolute -left-4 top-0.5 h-3 w-3 ${z.farbe}`} />
             {woche.map((t) => (
-              <span key={t.datum} className="text-center">{z.wert(t)}</span>
+              <span key={t.datum} className={`text-center ${z.klasse(t)}`}>{z.wert(t)}</span>
             ))}
           </div>
         ))}
-        <p className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-neutral-500">
+        <p className="-ml-4 mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-neutral-500">
           <span className="flex items-center gap-1">
             <span className="inline-block h-0.5 w-3 bg-amber-500" /> Höchstwert
           </span>
@@ -255,6 +269,7 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
           <span>Regen l/m² · Wahrsch.</span>
           <span className="flex items-center gap-1"><Sun className="h-3 w-3 text-amber-500" />Sonne h</span>
           <span className="flex items-center gap-1"><Wind className="h-3 w-3 text-neutral-400" />Wind km/h</span>
+          <span className="flex items-center gap-1"><WindArrowDown className="h-3 w-3 text-neutral-500" />Böen km/h</span>
           <span className="flex items-center gap-1"><Droplets className="h-3 w-3 text-sky-500" />Taupunkt min</span>
         </p>
       </div>

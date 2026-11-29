@@ -24,6 +24,10 @@ export type WetterStunde = {
   sonne_min: number | null;
   wolken_proz: number | null;
   wind_ms: number | null;
+  // seit Migration 2026-11-29 (vorher undefined)
+  boeen_ms?: number | null;
+  wind_richtung?: number | null;
+  ww?: number | null;
 };
 
 export type FeldWetter = {
@@ -72,7 +76,20 @@ export type WetterTag = {
   wind_max: number | null; // m/s, höchstes Stundenmittel (keine Böen)
   td_min: number | null; // tiefster Taupunkt °C
   td_max: number | null;
+  boeen_max: number | null; // m/s, stärkste Böe des Tages
+  wind_richtung: number | null; // Grad, vorherrschend (nach Windstärke gewichtet)
+  ww: WwTag | null; // null = keine Wetterkürzel (vor Migration 2026-11-29)
   stunden: number;
+};
+
+// Was das DWD-Wetterkürzel (ww) an einem Tag gemeldet hat.
+export type WwTag = {
+  gewitter: boolean; // 95-99
+  hagel: boolean; // 96, 99
+  schnee: boolean; // 70-79, 85-86
+  schneeregen: boolean; // 68-69, 83-84
+  glatteis: boolean; // 56-57, 66-67 (gefrierender Regen/Sprühregen)
+  nebel_h: number; // Stunden mit Nebel (45, 49) tagsüber
 };
 
 export type Umschwung = {
@@ -152,8 +169,44 @@ export function tageswerte(stunden: WetterStunde[]): WetterTag[] {
       wind_max: max(l.map((x) => x.wind_ms)),
       td_min: min(l.map((x) => x.td)),
       td_max: max(l.map((x) => x.td)),
+      boeen_max: max(l.map((x) => x.boeen_ms ?? null)),
+      wind_richtung: hauptrichtung(l),
+      ww: wwTag(l),
       stunden: l.length,
     }));
+}
+
+function hauptrichtung(l: WetterStunde[]): number | null {
+  let x = 0;
+  let y = 0;
+  for (const s of l) {
+    if (s.wind_richtung == null || s.wind_ms == null) continue;
+    const r = (Number(s.wind_richtung) * Math.PI) / 180;
+    x += Math.sin(r) * Number(s.wind_ms);
+    y += Math.cos(r) * Number(s.wind_ms);
+  }
+  if (x === 0 && y === 0) return null;
+  return Math.round(((Math.atan2(x, y) * 180) / Math.PI + 360) % 360);
+}
+
+function wwTag(l: WetterStunde[]): WwTag | null {
+  const codes = l.map((s) => s.ww).filter((c): c is number => c != null).map(Number);
+  if (codes.length === 0) return null;
+  const hat = (f: (c: number) => boolean) => codes.some(f);
+  return {
+    gewitter: hat((c) => c >= 95),
+    hagel: hat((c) => c === 96 || c === 99),
+    schnee: hat((c) => (c >= 70 && c <= 79) || c === 85 || c === 86),
+    schneeregen: hat((c) => c === 68 || c === 69 || c === 83 || c === 84),
+    glatteis: hat((c) => c === 56 || c === 57 || c === 66 || c === 67),
+    nebel_h: tagsueber(l).filter((s) => s.ww === 45 || s.ww === 49).length,
+  };
+}
+
+const HIMMEL = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"];
+export function himmelsrichtung(grad: number | null | undefined): string {
+  if (grad === null || grad === undefined) return "";
+  return HIMMEL[Math.round(Number(grad) / 45) % 8];
 }
 
 function mittel(xs: (number | null)[]): number | null {
@@ -170,42 +223,57 @@ function tagsueber(l: WetterStunde[]): WetterStunde[] {
   return t.length > 0 ? t : l;
 }
 
-// Wetterbild für einen Tag - abgeleitet aus Bewölkung, Regen und
-// Temperatur (MOSMIX liefert uns kein Wetterkürzel). Gewitter/Nebel lassen
-// sich so nicht erkennen.
+// Wetterbild für einen Tag. Art des Niederschlags, Gewitter und Nebel aus
+// dem DWD-Wetterkürzel (ww, seit 2026-11-29), Menge/Bewölkung aus den
+// Stundenwerten. Ohne ww (ältere Daten) nur aus Bewölkung, Regen, Temperatur.
 export type WetterArt =
   | "sonne"
   | "heiter"
   | "wolkig"
   | "bedeckt"
+  | "nebel"
   | "schauer"
   | "niesel"
   | "regen"
   | "starkregen"
-  | "schnee";
+  | "schneeregen"
+  | "glatteis"
+  | "schnee"
+  | "gewitter";
 
 export const WETTER_ART_TEXT: Record<WetterArt, string> = {
   sonne: "Sonnig",
   heiter: "Heiter",
   wolkig: "Wolkig",
   bedeckt: "Bedeckt",
+  nebel: "Nebel",
   schauer: "Schauer",
   niesel: "Leichter Regen",
   regen: "Regen",
   starkregen: "Viel Regen",
+  schneeregen: "Schneeregen",
+  glatteis: "Gefrierender Regen",
   schnee: "Schnee",
+  gewitter: "Gewitter",
 };
 
 export function wetterArt(t: WetterTag): WetterArt {
   const wolken = t.wolken ?? (t.stunden > 0 ? 100 - Math.min(100, (t.sonne_h / Math.max(1, t.stunden * 0.5)) * 100) : 50);
   const nass = t.regen >= 0.5 && (t.regen_wahrsch_max ?? 100) >= 30;
-  if (nass) {
-    if (t.tmax !== null && t.tmax <= 2) return "schnee";
+  const w = t.ww;
+  if (w?.gewitter) return "gewitter";
+  if (nass || (w && (w.schnee || w.glatteis) && t.regen >= 0.1)) {
+    if (w) {
+      if (w.glatteis) return "glatteis";
+      if (w.schnee && !w.schneeregen) return "schnee";
+      if (w.schneeregen || w.schnee) return "schneeregen";
+    } else if (t.tmax !== null && t.tmax <= 2) return "schnee";
     if (t.regen >= 10) return "starkregen";
     if (t.regen < 3 && wolken < 75) return "schauer";
     if (t.regen < 2) return "niesel";
     return "regen";
   }
+  if (w && w.nebel_h >= 3) return "nebel";
   if (wolken < 25) return "sonne";
   if (wolken < 55) return "heiter";
   if (wolken < 85) return "wolkig";
@@ -244,6 +312,19 @@ export function fmtGrad(v: number | null | undefined): string {
 export function fmtWind(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "–";
   return `${Math.round(Number(ms) * 3.6)} km/h`;
+}
+// "SW 23, Böen 55 km/h" (Richtung/Böen nur, wenn vorhanden)
+export function fmtWindVoll(t: { wind_max: number | null; boeen_max: number | null; wind_richtung: number | null }): string {
+  if (t.wind_max === null) return "–";
+  const r = himmelsrichtung(t.wind_richtung);
+  const kmh = (ms: number) => Math.round(ms * 3.6);
+  return `${r ? `${r} ` : ""}${kmh(t.wind_max)}${t.boeen_max !== null ? `, Böen ${kmh(t.boeen_max)}` : ""} km/h`;
+}
+// Böen ab 50 km/h (Bft 7) gelb, ab 75 km/h (Sturmböen Bft 9) rot
+export function boeenStufe(ms: number | null): "ruhig" | "gelb" | "rot" {
+  if (ms === null) return "ruhig";
+  const kmh = ms * 3.6;
+  return kmh >= 75 ? "rot" : kmh >= 50 ? "gelb" : "ruhig";
 }
 export function fmtSonne(h: number): string {
   return `${h.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h`;

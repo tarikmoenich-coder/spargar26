@@ -23,7 +23,9 @@ import {
   ortsDatum,
   ortsStunde,
   tageswerte,
-  fmtWind,
+  fmtWindVoll,
+  boeenStufe,
+  himmelsrichtung,
   umschwuenge,
   veraltet,
   wetterLaden,
@@ -231,7 +233,17 @@ export default function WetterPage() {
                 <Zeile titel="Regen-Wahrsch. %" raster={raster} wert={(s) => zahl(s.regen_wahrsch, 0)} farbe={(s) => ((s.regen_wahrsch ?? 0) >= 50 ? "text-sky-700" : "text-neutral-400")} />
                 <Zeile titel="Sonne min" raster={raster} wert={(s) => (s.sonne_min ? zahl(s.sonne_min, 0) : "·")} farbe={(s) => ((s.sonne_min ?? 0) >= 30 ? "bg-yellow-100" : (s.sonne_min ?? 0) > 0 ? "bg-yellow-50" : "")} />
                 <Zeile titel="Bewölkung %" raster={raster} wert={(s) => zahl(s.wolken_proz, 0)} farbe={() => "text-neutral-500"} />
-                <Zeile titel="Wind m/s" raster={raster} wert={(s) => zahl(s.wind_ms)} farbe={() => "text-neutral-500"} />
+                <Zeile titel="Wind km/h" raster={raster} wert={(s) => (s.wind_ms === null ? "–" : String(Math.round(s.wind_ms * 3.6)))} farbe={() => "text-neutral-500"} />
+                <Zeile
+                  titel="Böen km/h"
+                  raster={raster}
+                  wert={(s) => (s.boeen_ms == null ? "–" : String(Math.round(s.boeen_ms * 3.6)))}
+                  farbe={(s) => {
+                    const st = boeenStufe(s.boeen_ms ?? null);
+                    return st === "rot" ? "bg-beere-50 font-semibold text-beere-700" : st === "gelb" ? "bg-amber-50 text-amber-700" : "text-neutral-500";
+                  }}
+                />
+                <Zeile titel="Windrichtung" raster={raster} wert={(s) => himmelsrichtung(s.wind_richtung) || "–"} farbe={() => "text-neutral-500"} />
               </tbody>
             </table>
           </div>
@@ -245,7 +257,7 @@ export default function WetterPage() {
       {tage.length > 0 && (
         <section className="card flex flex-col gap-2 p-4">
           <h2 className="font-semibold text-emerald-900">10 Tage – Überblick und Umschwünge</h2>
-          <p className="text-xs text-neutral-500">Symbole aus Bewölkung, Regen und Temperatur abgeleitet (Gewitter und Nebel erkennt die Vorhersage hier nicht).</p>
+          <p className="text-xs text-neutral-500">Symbole aus dem DWD-Wetterkürzel (Gewitter, Schnee, Nebel …) und Bewölkung/Regen. Wind = höchstes Stundenmittel, Böen = stärkste Böe; gelb ab 50 km/h, rot ab 75 km/h.</p>
           <div className="overflow-x-auto">
             <table className="text-sm">
               <thead>
@@ -255,7 +267,7 @@ export default function WetterPage() {
                   <th className="text-right">Boden min</th>
                   <th className="text-right">Regen</th>
                   <th className="text-right">Sonne</th>
-                  <th className="text-right" title="Höchstes Stundenmittel (keine Böen)">Wind max</th>
+                  <th className="text-right" title="Vorherrschende Richtung, höchstes Stundenmittel und stärkste Böe">Wind / Böen</th>
                   <th className="text-right">Taupunkt min / max</th>
                   <th>Hinweise</th>
                 </tr>
@@ -276,7 +288,7 @@ export default function WetterPage() {
                       <td className={`text-right tabular-nums ${t.t5min !== null && t.t5min <= 0 ? "font-semibold text-beere-700" : ""}`}>{fmtGrad(t.t5min)}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">{t.regen > 0.05 ? fmtMm(t.regen) : "–"}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">{zahl(t.sonne_h)} h</td>
-                      <td className="whitespace-nowrap text-right tabular-nums">{fmtWind(t.wind_max)}</td>
+                      <td className={`whitespace-nowrap text-right tabular-nums ${boeenStufe(t.boeen_max) === "rot" ? "font-semibold text-beere-700" : boeenStufe(t.boeen_max) === "gelb" ? "text-amber-700" : ""}`}>{fmtWindVoll(t)}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">
                         {zahl(t.td_min)} / {zahl(t.td_max)} °C
                       </td>

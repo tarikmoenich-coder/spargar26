@@ -169,8 +169,30 @@ function kmlLesen(kml) {
     sonne_min: zahl(werte.SunD1?.[i]) === null ? null : Math.round(zahl(werte.SunD1[i]) / 60),
     wolken_proz: zahl(werte.N?.[i]) === null ? null : Math.round(zahl(werte.N[i])),
     wind_ms: zahl(werte.FF?.[i]),
+    // seit Migration 2026-11-29 (ohne sie lässt schreiben() die Felder weg)
+    boeen_ms: zahl(werte.FX1?.[i]),
+    wind_richtung: zahl(werte.DD?.[i]) === null ? null : Math.round(zahl(werte.DD[i])) % 360,
+    ww: zahl(werte.ww?.[i]) === null ? null : Math.round(zahl(werte.ww[i])),
   }));
   return { ausgabe, stunden, lng: koord?.[0], lat: koord?.[1] };
+}
+
+// Neue Spalten (Böen, Richtung, ww) erst nach Migration 2026-11-29 vorhanden:
+// fehlt eine Spalte, ohne sie schreiben statt den ganzen Lauf abzubrechen.
+const NEUE_SPALTEN = ["boeen_ms", "wind_richtung", "ww"];
+let ohneNeueSpalten = false;
+async function stundenSchreiben(zeilen, id) {
+  const daten = ohneNeueSpalten
+    ? zeilen.map((z) => Object.fromEntries(Object.entries(z).filter(([k]) => !NEUE_SPALTEN.includes(k))))
+    : zeilen;
+  const { error } = await supa.from("wetter_stunde").upsert(daten);
+  if (!error) return;
+  if (!ohneNeueSpalten && NEUE_SPALTEN.some((k) => error.message.includes(k))) {
+    console.warn(`Hinweis: ${error.message} - Migration 2026-11-29 fehlt noch, schreibe ohne Böen/Richtung/ww.`);
+    ohneNeueSpalten = true;
+    return stundenSchreiben(zeilen, id);
+  }
+  throw new Error(`wetter_stunde ${id}: ${error.message}`);
 }
 
 async function kmzLaden(id) {
@@ -266,7 +288,7 @@ for (const id of genutzt) {
     geladen_am: new Date().toISOString(),
   };
   if (trocken) {
-    const naechste = v.stunden.slice(0, 6).map((h) => `${h.zeit.slice(11, 16)} ${h.t2m}°/${h.t5cm}° Td ${h.td} R ${h.regen_mm} S ${h.sonne_min}`);
+    const naechste = v.stunden.slice(0, 6).map((h) => `${h.zeit.slice(11, 16)} ${h.t2m}°/${h.t5cm}° Td ${h.td} R ${h.regen_mm} S ${h.sonne_min} FF ${h.wind_ms} FX ${h.boeen_ms} DD ${h.wind_richtung} ww ${h.ww}`);
     console.log(`[DRY] ${id} ${station.name} Ausgabe ${v.ausgabe}, ${v.stunden.length} Stunden\n  ` + naechste.join("\n  "));
     continue;
   }
@@ -275,8 +297,7 @@ for (const id of genutzt) {
   if (bekannteAusgabe.get(id) && new Date(bekannteAusgabe.get(id)).getTime() === new Date(v.ausgabe).getTime()) continue;
   const zeilen = v.stunden.map((h) => ({ station_id: id, ...h }));
   for (let i = 0; i < zeilen.length; i += 500) {
-    const { error } = await supa.from("wetter_stunde").upsert(zeilen.slice(i, i + 500));
-    if (error) throw new Error(`wetter_stunde ${id}: ${error.message}`);
+    await stundenSchreiben(zeilen.slice(i, i + 500), id);
   }
   neu++;
 }
