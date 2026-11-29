@@ -73,6 +73,6 @@ Beides zusammen in einem Branch, im Browser je Größe geprüft.
 
 - "Startseite anpassen": Kacheln ziehen (Maus) oder mit ‹ › verschieben (auch Handy).
 - Gespeichert in `profiles.startseite._reihenfolge` (Liste der Kachel-IDs) neben den Größen; keine Migration.
-- Nutzer-Entscheidung: Die eigene Reihenfolge gilt, rote Kacheln rücken im Alltag trotzdem nach oben.
-  Im Anpassen-Modus springt nichts. Neue Kacheln hängen hinten an.
+- Die eigene Reihenfolge gilt immer. Rote Kacheln rücken nicht nach oben; das war erst so gebaut
+  und wurde auf Nutzer-Wunsch am 2026-11-29 entfernt („frei entscheiden, was wo steht“). Neue Kacheln hängen hinten an.
 - „Automatisch anordnen“ verwirft die eigene Reihenfolge (zurück zu groß > mittel > klein, darin nach Dringlichkeit).

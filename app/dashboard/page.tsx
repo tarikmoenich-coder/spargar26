@@ -1365,10 +1365,10 @@ export default function DashboardPage() {
   const TON_RANG = { rot: 0, gelb: 1, ruhig: 2 };
   const groesseVon = (id: string) => groessen[id] ?? "M";
   const ausgeblendet = kacheln.filter((k) => groesseVon(k.id) === "aus");
-  // Anzeige-Reihenfolge. Eigene Reihenfolge: so wie gezogen, rote Kacheln
-  // rücken nach oben (Nutzer-Entscheidung 2026-11-29) - nur nicht beim
-  // Anpassen, damit nichts unter der Hand springt. Ohne eigene Reihenfolge
-  // wie bisher: groß > mittel > klein, darin nach Dringlichkeit.
+  // Anzeige-Reihenfolge. Eigene Reihenfolge: genau so wie gezogen
+  // (Nutzer-Vorgabe 2026-11-29: frei entscheiden, rote Kacheln springen
+  // nicht nach oben). Ohne eigene Reihenfolge wie bisher: groß > mittel >
+  // klein, darin nach Dringlichkeit.
   const sichtbar = kacheln.map((k, i) => ({ ...k, i })).filter((k) => groesseVon(k.id) !== "aus");
   const anzeige = reihenfolge
     ? (() => {
@@ -1376,8 +1376,7 @@ export default function DashboardPage() {
           const p = reihenfolge.indexOf(k.id);
           return p < 0 ? 1000 + k.i : p;
         };
-        const rotZuerst = (k: { ton: Kachel["ton"] }) => (!anpassen && k.ton === "rot" ? 0 : 1);
-        return [...sichtbar].sort((a, b) => rotZuerst(a) - rotZuerst(b) || pos(a) - pos(b));
+        return [...sichtbar].sort((a, b) => pos(a) - pos(b));
       })()
     : [...sichtbar]
         .sort((a, b) => TON_RANG[a.ton] - TON_RANG[b.ton] || a.i - b.i)
@@ -1427,8 +1426,7 @@ export default function DashboardPage() {
           {anpassen ? (
             <>
               <span className="text-neutral-500">
-                Kacheln an eine andere Stelle ziehen oder mit ‹ › verschieben; Größe: G = groß, M = mittel, K = klein, Aus = ausblenden. Rote Kacheln rücken im Alltag
-                nach oben.
+                Kacheln an eine andere Stelle ziehen oder mit ‹ › verschieben; Größe: G = groß, M = mittel, K = klein, Aus = ausblenden.
               </span>
               <button type="button" className="btn-secondary" onClick={() => groessenSpeichern({})}>
                 <RotateCcw className="h-4 w-4" />
