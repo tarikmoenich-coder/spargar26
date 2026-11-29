@@ -22,9 +22,13 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
   const [bild, setBild] = useState(0);
   const [laeuft, setLaeuft] = useState(false);
 
+  // Nur neu aufbauen, wenn sich die Felder wirklich ändern (nicht bei jedem
+  // Neuladen der Startseite mit neuem, aber gleichem Array).
+  const feldSchluessel = felder.map((f) => `${f.feld_id}:${f.lat}:${f.lng}`).join("|");
   const punkte = useMemo(
     () => felder.filter((f) => f.lat !== null && f.lng !== null) as (PunktFeld & { lat: number; lng: number })[],
-    [felder]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [feldSchluessel]
   );
   const rahmen = useMemo(() => {
     if (punkte.length === 0) return null;
@@ -150,11 +154,21 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
     };
   }, [rahmen, punkte, zeiten, kompakt]);
 
-  // sichtbares Bild umschalten
+  // sichtbares Bild umschalten. Wird die Karte gerade neu aufgebaut (z. B.
+  // weil die Radar-Messzeit nachgeladen wurde), ist "bereit" in diesem
+  // Durchlauf noch vom alten Kartenobjekt - deshalb zusätzlich prüfen, ob
+  // Stil und Ebenen der aktuellen Karte schon da sind (sonst: "Style is not
+  // done loading", Absturz der Startseite 2026-11-29).
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !bereit) return;
-    zeiten.forEach((_, i) => map.setPaintProperty(`radar${i}`, "raster-opacity", i === bild ? 0.75 : 0));
+    if (!map || !bereit || !map.isStyleLoaded()) return;
+    try {
+      zeiten.forEach((_, i) => {
+        if (map.getLayer(`radar${i}`)) map.setPaintProperty(`radar${i}`, "raster-opacity", i === bild ? 0.75 : 0);
+      });
+    } catch {
+      /* Karte wird gerade neu aufgebaut - nach "load" läuft dieser Effekt erneut */
+    }
   }, [bild, bereit, zeiten]);
 
   // abspielen: 0,8 s je Bild, am Ende kurz stehen bleiben
