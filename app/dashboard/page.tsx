@@ -56,6 +56,7 @@ import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnu
 import { regenText } from "@/components/WetterLive";
 import { WetterWocheGrafik, WetterWocheListe, wetterIcon, wocheTage } from "@/components/WetterWoche";
 import { KULTUR_TEXT, WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWindVoll, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterArt, wetterLaden, type FrostNacht, type Umschwung, type WetterStunde, type WetterTag } from "@/lib/wetter";
+import KachelSchutz from "@/components/KachelSchutz";
 import { Begruessung, KleinKachel, ListenKarte, Ring, type Eintrag } from "@/components/Uebersicht";
 import {
   UNTERKUNFT_MANGEL_SCHWERE_LABELS,
@@ -1495,7 +1496,9 @@ export default function DashboardPage() {
                   : ""
               }`}
             >
-              <div className={`h-full ${anpassen ? "pointer-events-none select-none" : ""}`}>{g === "K" ? k.klein() : k.liste(g)}</div>
+              <div className={`h-full ${anpassen ? "pointer-events-none select-none" : ""}`}>
+                <KachelSchutz titel={k.titel}>{g === "K" ? k.klein() : k.liste(g)}</KachelSchutz>
+              </div>
               {anpassen && (
                 <>
                   <GripHorizontal className="absolute left-1/2 top-0.5 z-10 h-4 w-4 -translate-x-1/2 text-emerald-500" aria-hidden />
