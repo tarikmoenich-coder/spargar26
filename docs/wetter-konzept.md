@@ -63,7 +63,7 @@ Die Feldpunkte (`feld_wetter.lat/lng`) gehen dabei als Abfragepunkt an den DWD.
   Feldgruppe (Raster ca. 3 × 3 km) eine Zeitreihe ~30 min Messung + 2 h Vorhersage.
   Werte sind mm je 5 min (× 12 = mm/h); Regen ab 0,1 mm/h. Anzeige: „Regnet jetzt – trocken
   ab …“ bzw. „Regen ab 14:35 (in 40 min)“, Zeitstreifen, erwartete Menge; Radarkarte
-  (16 Bilder à 10 min, abspielbar) über den Feldpunkten. Alle 5 Minuten neu.
+  (11 Bilder à 15 min, abspielbar; ab jetzt zuerst geladen, der DWD braucht ~10 s je Bild) über den Feldpunkten. Alle 5 Minuten neu.
 - **Amtliche Warnungen** (WFS `dwd:Warnungen_Gemeinden`): eine Abfrage mit allen
   Feldpunkten, Warnungen je Ereignis zusammengefasst mit Gemeinden und betroffenen Feldern,
   Stufen Wetterwarnung / Markant / Unwetter / Extrem, Vorabinformationen.

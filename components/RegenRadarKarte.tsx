@@ -1,7 +1,7 @@
 "use client";
 
 // Regenradar-Film (DWD RV-Produkt) über den Feldpunkten: ein Bild je
-// 10 Minuten von 30 min vor bis 2 h nach der letzten Messung, abspielbar
+// 15 Minuten von 30 min vor bis 2 h nach der letzten Messung, abspielbar
 // oder per Regler. Grundkarte grau, damit die Radarfarben lesbar bleiben.
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +18,7 @@ const RAND_LNG = 0.75;
 export default function RegenRadarKarte({ felder, referenz, kompakt = false }: { felder: PunktFeld[]; referenz: string | null; kompakt?: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  // Karte, deren "load" schon durch ist (Ebenen radar0..15 existieren)
+  // Karte, deren "load" schon durch ist (Ebenen radar0..10 existieren)
   const geladenRef = useRef<maplibregl.Map | null>(null);
   const [bereit, setBereit] = useState(false);
   const [geladen, setGeladen] = useState<boolean[]>([]);
@@ -45,14 +45,15 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
     };
   }, [punkte]);
 
-  // Zeitschritte: letzte Messung (oder jetzt abgerundet) -30 min ... +120 min
+  // Zeitschritte (15 min, Nutzer-Vorgabe 2026-11-29 - weniger Bilder, der DWD
+  // braucht ~10 s je Bild): letzte Messung (oder jetzt abgerundet) -30 ... +120 min
   const zeiten = useMemo(() => {
     const basis = referenz
       ? new Date(referenz).getTime()
       : Math.floor((Date.now() - 5 * 60e3) / 300e3) * 300e3;
-    return Array.from({ length: 16 }, (_, i) => new Date(basis + (i - 3) * 600e3).toISOString().replace(".000Z", "Z"));
+    return Array.from({ length: 11 }, (_, i) => new Date(basis + (i - 2) * 900e3).toISOString().replace(".000Z", "Z"));
   }, [referenz]);
-  const jetztIndex = 3;
+  const jetztIndex = 2;
 
   useEffect(() => {
     setBild(jetztIndex);
