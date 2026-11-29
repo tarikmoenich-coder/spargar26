@@ -100,7 +100,7 @@ function tooltip(t: WetterTag): string {
     `${fmtGrad(t.tmin)} bis ${fmtGrad(t.tmax)}`,
     `Regen ${t.regen > 0.05 ? fmtMm(t.regen) : "keiner"}${t.regen_wahrsch_max !== null ? ` (Wahrscheinlichkeit bis ${t.regen_wahrsch_max} %)` : ""}`,
     `Sonne ${fmtSonne(t.sonne_h)}`,
-    t.wind_max !== null ? `Wind ${fmtWindVoll(t)} (Stundenmittel bzw. stärkste Böe)` : "",
+    t.wind_max !== null ? `Wind ${fmtWindVoll(t)} (stärkste Stunde bzw. stärkste Böe)` : "",
     t.ww?.hagel ? "Hagel möglich" : "",
     t.ww && t.ww.nebel_h > 0 ? `Nebel ${t.ww.nebel_h} Std. tagsüber` : "",
     t.td_min !== null ? `Taupunkt ${fmtGrad(t.td_min)} bis ${fmtGrad(t.td_max)}` : "",
@@ -565,10 +565,21 @@ function StundenAnsicht({ stunden, lat, lng, titel, onZu }: { stunden: WetterStu
 const FARBE_WIND = "#0284c7";
 const FARBE_BOEE = "#ea580c";
 
-// Hilfslinien bei 50 und 75 km/h (Böen gelb/rot), wenn im Bild
+// Grenze Folie ziehen / Pflanzenschutz (Nutzer-Vorgabe 2026-11-29)
+export const WIND_GRENZE_KMH = 10;
+const FARBE_GRENZE = "#059669";
+
+// Hilfslinien: 10 km/h (Folie/Pflanzenschutz, gestrichelt grün) sowie 50 und
+// 75 km/h (Böen gelb/rot), soweit im Bild
 function Schwellen({ y, max }: { y: (kmh: number) => number; max: number }) {
   return (
     <>
+      <svg className="pointer-events-none absolute inset-x-0 h-px w-full overflow-visible" style={{ top: `${y(WIND_GRENZE_KMH)}%` }} aria-hidden>
+        <line x1="0" y1="0" x2="100%" y2="0" stroke={FARBE_GRENZE} strokeWidth="1.5" strokeDasharray="5 4" />
+      </svg>
+      <span className="absolute right-0 -translate-y-full text-[10px] font-medium text-emerald-700" style={{ top: `${y(WIND_GRENZE_KMH)}%` }}>
+        10 km/h
+      </span>
       {[50, 75]
         .filter((g) => g <= max)
         .map((g) => (
@@ -580,12 +591,12 @@ function Schwellen({ y, max }: { y: (kmh: number) => number; max: number }) {
   );
 }
 
-function WindLegende({ children }: { children?: React.ReactNode }) {
+function WindLegende({ children, stunden }: { children?: React.ReactNode; stunden?: boolean }) {
   return (
     <p className="-ml-4 mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-neutral-500">
       {children}
       <span className="flex items-center gap-1">
-        <span className="inline-block h-0.5 w-3" style={{ background: FARBE_WIND }} /> Wind (Mittel)
+        <span className="inline-block h-0.5 w-3" style={{ background: FARBE_WIND }} /> {stunden ? "Wind (Stundenmittel)" : "Wind (stärkste Stunde)"}
       </span>
       <span className="flex items-center gap-1">
         <svg width="14" height="4" aria-hidden>
@@ -593,7 +604,13 @@ function WindLegende({ children }: { children?: React.ReactNode }) {
         </svg>
         Böen
       </span>
-      <span>km/h · Pfeil = wohin der Wind weht · Linien 50/75 km/h</span>
+      <span className="flex items-center gap-1">
+        <svg width="14" height="4" aria-hidden>
+          <line x1="0" y1="2" x2="14" y2="2" stroke={FARBE_GRENZE} strokeWidth="2" strokeDasharray="3 2" />
+        </svg>
+        10 km/h: Folie / Pflanzenschutz
+      </span>
+      <span>km/h · Pfeil = wohin der Wind weht</span>
     </p>
   );
 }
@@ -712,7 +729,7 @@ function StundenWind({ stunden, titel, onZu }: { stunden: WetterStunde[]; titel:
         titel="Böen in km/h"
         werte={marken.map(({ s, i }) => ({ key: s.zeit, x: x(i), text: String(kmhZahl(s.boeen_ms) ?? "–"), klasse: BOEEN_FARBE[boeenStufe(s.boeen_ms ?? null)] }))}
       />
-      <WindLegende>
+      <WindLegende stunden>
         <button type="button" onClick={onZu} className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline">
           <ArrowLeft className="h-3 w-3" /> Woche
         </button>
@@ -739,6 +756,7 @@ function WindListe({ woche, heute }: { woche: WetterTag[]; heute: string }) {
               <span className="w-7 shrink-0 text-xs font-medium text-neutral-600">{himmelsrichtung(t.wind_richtung)}</span>
               <span className="w-7 shrink-0 text-right tabular-nums text-sky-800">{w ?? "–"}</span>
               <span className="relative h-1.5 min-w-[40px] flex-1 rounded-full bg-neutral-100">
+                <span className="absolute -inset-y-1.5 z-10 border-l-[1.5px] border-dashed border-emerald-600" style={{ left: `${(WIND_GRENZE_KMH / max) * 100}%` }} aria-hidden />
                 {w !== null && <span className="absolute inset-y-0 left-0 rounded-full bg-sky-500" style={{ width: `${(w / max) * 100}%` }} />}
                 {b !== null && w !== null && b > w && (
                   <span className="absolute inset-y-0 rounded-r-full bg-orange-300" style={{ left: `${(w / max) * 100}%`, width: `${((b - w) / max) * 100}%` }} />
@@ -749,7 +767,9 @@ function WindListe({ woche, heute }: { woche: WetterTag[]; heute: string }) {
           );
         })}
       </ul>
-      <p className="mt-1 text-[11px] text-neutral-500">km/h: Mittel (blau) bis Böe (orange); gelb ab 50, rot ab 75 km/h</p>
+      <p className="mt-1 text-[11px] text-neutral-500">
+        km/h: stärkste Stunde (blau) bis Böe (orange); <span className="font-medium text-emerald-700">┆ 10 km/h</span> = Folie / Pflanzenschutz; gelb ab 50, rot ab 75
+      </p>
     </>
   );
 }
