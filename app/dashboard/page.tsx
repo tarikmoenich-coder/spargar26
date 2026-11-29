@@ -51,7 +51,7 @@ import { ARTEN } from "@/components/VorschlagKnopf";
 import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnungenLaden, type DwdWarnung, type RegenLage } from "@/lib/dwdLive";
 import { regenText } from "@/components/WetterLive";
 import { WetterWocheGrafik, WetterWocheListe, wetterIcon, wocheTage } from "@/components/WetterWoche";
-import { KULTUR_TEXT, WETTER_ART_TEXT, fmtGrad, fmtMm, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterArt, wetterLaden, type FrostNacht, type Umschwung, type WetterTag } from "@/lib/wetter";
+import { KULTUR_TEXT, WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWind, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterArt, wetterLaden, type FrostNacht, type Umschwung, type WetterTag } from "@/lib/wetter";
 import { Begruessung, KleinKachel, ListenKarte, Ring, type Eintrag } from "@/components/Uebersicht";
 import {
   UNTERKUNFT_MANGEL_SCHWERE_LABELS,
@@ -1232,7 +1232,6 @@ export default function DashboardPage() {
     const w = d.wetter;
     const woche = wocheTage(w.tage, heute);
     const erster = woche[0];
-    const zweiter = woche[1];
     kacheln.push({
       id: "wetter7",
       titel: "7-Tage-Wetter",
@@ -1244,8 +1243,8 @@ export default function DashboardPage() {
           titel={erster ? `${erster.datum === heute ? "Heute" : "Morgen"} · ${WETTER_ART_TEXT[wetterArt(erster)]}` : "7-Tage-Wetter"}
           zahl={erster?.tmax != null ? `${Math.round(erster.tmax)}° / ${Math.round(erster.tmin ?? erster.tmax)}°` : "–"}
           unter={
-            zweiter
-              ? `${erster.datum === heute ? "morgen" : tag(zweiter.datum)}: ${WETTER_ART_TEXT[wetterArt(zweiter)].toLowerCase()}, ${Math.round(zweiter.tmin ?? 0)}° / ${Math.round(zweiter.tmax ?? 0)}°`
+            erster
+              ? `${fmtSonne(erster.sonne_h)} Sonne · Wind ${fmtWind(erster.wind_max)} · Taupunkt ${erster.td_min === null ? "–" : `${Math.round(erster.td_min)}°`}`
               : "keine Daten"
           }
           href="/wetter"

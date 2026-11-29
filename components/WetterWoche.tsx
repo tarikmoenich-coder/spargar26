@@ -14,10 +14,12 @@ import {
   CloudSun,
   CloudSunRain,
   Cloudy,
+  Droplets,
   Sun,
+  Wind,
   type LucideIcon,
 } from "lucide-react";
-import { WETTER_ART_TEXT, fmtGrad, fmtMm, wetterArt, type WetterArt, type WetterTag } from "@/lib/wetter";
+import { WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWind, wetterArt, type WetterArt, type WetterTag } from "@/lib/wetter";
 
 const SYMBOL: Record<WetterArt, { Icon: LucideIcon; farbe: string }> = {
   sonne: { Icon: Sun, farbe: "text-amber-500" },
@@ -53,14 +55,17 @@ function tagName(datum: string, heute: string): string {
 }
 const datumKurz = (d: string) => `${Number(d.slice(8, 10))}.${Number(d.slice(5, 7))}.`;
 const grad = (v: number | null) => (v === null ? "–" : `${Math.round(v)}°`);
+const sonneKurz = (h: number) => h.toLocaleString("de-DE", { maximumFractionDigits: h < 10 ? 1 : 0 });
+const windKurz = (ms: number | null) => (ms === null ? "–" : String(Math.round(ms * 3.6)));
 
 function tooltip(t: WetterTag): string {
   return [
     `${WETTER_ART_TEXT[wetterArt(t)]}`,
     `${fmtGrad(t.tmin)} bis ${fmtGrad(t.tmax)}`,
     `Regen ${t.regen > 0.05 ? fmtMm(t.regen) : "keiner"}${t.regen_wahrsch_max !== null ? ` (Wahrscheinlichkeit bis ${t.regen_wahrsch_max} %)` : ""}`,
-    `Sonne ${t.sonne_h.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h`,
-    t.wind_max !== null ? `Wind bis ${Math.round(t.wind_max * 3.6)} km/h` : "",
+    `Sonne ${fmtSonne(t.sonne_h)}`,
+    t.wind_max !== null ? `Wind bis ${fmtWind(t.wind_max)} (Stundenmittel)` : "",
+    t.td_min !== null ? `Taupunkt ${fmtGrad(t.td_min)} bis ${fmtGrad(t.td_max)}` : "",
     t.t5min !== null ? `Boden (5 cm) min ${fmtGrad(t.t5min)}` : "",
   ]
     .filter(Boolean)
@@ -120,14 +125,15 @@ export function WetterWocheListe({ tage, heute, ort, laedt, fehler }: Props) {
   const span = Math.max(1, hi - lo);
   return (
     <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler}>
-      <ul className="mt-2 flex min-h-0 flex-1 flex-col justify-between divide-y divide-linie text-sm">
+      <ul className="mt-1 flex min-h-0 flex-1 flex-col justify-between divide-y divide-linie text-sm">
         {woche.map((t) => {
           const von = t.tmin === null ? 0 : ((t.tmin - lo) / span) * 100;
           const bis = t.tmax === null ? 100 : ((t.tmax - lo) / span) * 100;
           return (
-            <li key={t.datum} className="flex items-center gap-2 py-1" title={tooltip(t)}>
+            <li key={t.datum} className="py-px" title={tooltip(t)}>
+              <div className="flex items-center gap-2 leading-5">
               <span className={`w-11 shrink-0 ${t.datum === heute ? "font-semibold" : "font-medium"}`}>{tagName(t.datum, heute)}</span>
-              <WetterSymbol tag={t} className="h-5 w-5" />
+              <WetterSymbol tag={t} className="h-4 w-4" />
               <span className="w-10 shrink-0 text-xs font-medium tabular-nums text-sky-700">{regenKurz(t)}</span>
               <span className="w-8 shrink-0 text-right tabular-nums text-neutral-500">{grad(t.tmin)}</span>
               <span className="relative h-1.5 min-w-[40px] flex-1 rounded-full bg-neutral-100">
@@ -137,6 +143,12 @@ export function WetterWocheListe({ tage, heute, ort, laedt, fehler }: Props) {
                 />
               </span>
               <span className="w-8 shrink-0 text-right font-medium tabular-nums">{grad(t.tmax)}</span>
+              </div>
+              <div className="flex items-center gap-3 pl-[4.5rem] text-[11px] leading-[14px] tabular-nums text-neutral-500">
+                <span className="flex items-center gap-0.5"><Sun className="h-3 w-3 text-amber-500" />{fmtSonne(t.sonne_h)}</span>
+                <span className="flex items-center gap-0.5"><Wind className="h-3 w-3 text-neutral-400" />{fmtWind(t.wind_max)}</span>
+                <span className="flex items-center gap-0.5"><Droplets className="h-3 w-3 text-sky-500" />Td {grad(t.td_min)}</span>
+              </div>
             </li>
           );
         })}
@@ -179,7 +191,7 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
           ))}
         </div>
 
-        <div className="relative mt-1 min-h-[110px] flex-1" aria-label="Temperaturverlauf: Höchst- und Tiefstwerte je Tag" role="img">
+        <div className="relative mt-1 min-h-[84px] flex-1" aria-label="Temperaturverlauf: Höchst- und Tiefstwerte je Tag" role="img">
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
             <polyline points={linie("tmax")} fill="none" stroke="#f59e0b" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
             <polyline points={linie("tmin")} fill="none" stroke="#38bdf8" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
@@ -206,7 +218,7 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
           ))}
         </div>
 
-        <div className="mt-1 grid border-t border-linie pt-1" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
+        <div className="mt-1 grid border-t border-linie pt-0.5" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
           {woche.map((t) => (
             <div key={t.datum} className="flex flex-col items-center" title={tooltip(t)}>
               <div className="flex h-4 w-full items-end justify-center">
@@ -219,6 +231,20 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
             </div>
           ))}
         </div>
+        {(
+          [
+            { Icon: Sun, farbe: "text-amber-500", titel: "Sonnenstunden", wert: (t: WetterTag) => `${sonneKurz(t.sonne_h)} h` },
+            { Icon: Wind, farbe: "text-neutral-400", titel: "Wind, höchstes Stundenmittel in km/h", wert: (t: WetterTag) => windKurz(t.wind_max) },
+            { Icon: Droplets, farbe: "text-sky-500", titel: "Taupunkt, Tiefstwert", wert: (t: WetterTag) => grad(t.td_min) },
+          ] as const
+        ).map((z) => (
+          <div key={z.titel} className="relative grid text-[11px] leading-4 tabular-nums text-neutral-600" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }} title={z.titel}>
+            <z.Icon className={`absolute left-0 top-0.5 h-3 w-3 ${z.farbe}`} />
+            {woche.map((t) => (
+              <span key={t.datum} className="text-center">{z.wert(t)}</span>
+            ))}
+          </div>
+        ))}
         <p className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-neutral-500">
           <span className="flex items-center gap-1">
             <span className="inline-block h-0.5 w-3 bg-amber-500" /> Höchstwert
@@ -226,7 +252,10 @@ export function WetterWocheGrafik({ tage, heute, ort, laedt, fehler }: Props) {
           <span className="flex items-center gap-1">
             <span className="inline-block h-0.5 w-3 bg-sky-400" /> Tiefstwert
           </span>
-          <span>Regen l/m² und Wahrscheinlichkeit</span>
+          <span>Regen l/m² · Wahrsch.</span>
+          <span className="flex items-center gap-1"><Sun className="h-3 w-3 text-amber-500" />Sonne h</span>
+          <span className="flex items-center gap-1"><Wind className="h-3 w-3 text-neutral-400" />Wind km/h</span>
+          <span className="flex items-center gap-1"><Droplets className="h-3 w-3 text-sky-500" />Taupunkt min</span>
         </p>
       </div>
     </Rahmen>

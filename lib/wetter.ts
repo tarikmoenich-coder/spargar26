@@ -69,7 +69,9 @@ export type WetterTag = {
   sonne_h: number;
   regen_wahrsch_max: number | null;
   wolken: number | null; // mittlere Bedeckung % tagsüber (8-18 Uhr), sonst ganzer Tag
-  wind_max: number | null; // m/s
+  wind_max: number | null; // m/s, höchstes Stundenmittel (keine Böen)
+  td_min: number | null; // tiefster Taupunkt °C
+  td_max: number | null;
   stunden: number;
 };
 
@@ -148,6 +150,8 @@ export function tageswerte(stunden: WetterStunde[]): WetterTag[] {
       regen_wahrsch_max: max(l.map((x) => x.regen_wahrsch)),
       wolken: mittel(tagsueber(l).map((x) => x.wolken_proz)),
       wind_max: max(l.map((x) => x.wind_ms)),
+      td_min: min(l.map((x) => x.td)),
+      td_max: max(l.map((x) => x.td)),
       stunden: l.length,
     }));
 }
@@ -236,6 +240,13 @@ export function umschwuenge(tage: WetterTag[]): Umschwung[] {
 export function fmtGrad(v: number | null | undefined): string {
   if (v === null || v === undefined) return "–";
   return `${Number(v).toLocaleString("de-DE", { maximumFractionDigits: 1, minimumFractionDigits: 0 })} °C`;
+}
+export function fmtWind(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return "–";
+  return `${Math.round(Number(ms) * 3.6)} km/h`;
+}
+export function fmtSonne(h: number): string {
+  return `${h.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h`;
 }
 export function fmtMm(v: number | null | undefined): string {
   if (v === null || v === undefined) return "–";

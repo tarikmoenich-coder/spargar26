@@ -23,6 +23,7 @@ import {
   ortsDatum,
   ortsStunde,
   tageswerte,
+  fmtWind,
   umschwuenge,
   veraltet,
   wetterLaden,
@@ -254,6 +255,8 @@ export default function WetterPage() {
                   <th className="text-right">Boden min</th>
                   <th className="text-right">Regen</th>
                   <th className="text-right">Sonne</th>
+                  <th className="text-right" title="Höchstes Stundenmittel (keine Böen)">Wind max</th>
+                  <th className="text-right">Taupunkt min / max</th>
                   <th>Hinweise</th>
                 </tr>
               </thead>
@@ -273,6 +276,10 @@ export default function WetterPage() {
                       <td className={`text-right tabular-nums ${t.t5min !== null && t.t5min <= 0 ? "font-semibold text-beere-700" : ""}`}>{fmtGrad(t.t5min)}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">{t.regen > 0.05 ? fmtMm(t.regen) : "–"}</td>
                       <td className="whitespace-nowrap text-right tabular-nums">{zahl(t.sonne_h)} h</td>
+                      <td className="whitespace-nowrap text-right tabular-nums">{fmtWind(t.wind_max)}</td>
+                      <td className="whitespace-nowrap text-right tabular-nums">
+                        {zahl(t.td_min)} / {zahl(t.td_max)} °C
+                      </td>
                       <td className="text-xs">
                         {h.map((x) => (
                           <span key={x.art} className={`mr-1 inline-block rounded px-1.5 py-0.5 ${x.art === "frost" || x.art === "sturz" ? "bg-beere-50 text-beere-800" : x.art === "hitze" || x.art === "waerme" ? "bg-orange-50 text-orange-800" : "bg-sky-50 text-sky-800"}`}>
