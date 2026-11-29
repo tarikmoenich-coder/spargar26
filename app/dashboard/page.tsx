@@ -22,13 +22,17 @@ import {
   AlertTriangle,
   Building2,
   Cherry,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   Gauge,
+  GripHorizontal,
   History,
   Landmark,
   Lightbulb,
   Receipt,
   RotateCcw,
+  ListRestart,
   ShieldAlert,
   SlidersHorizontal,
   Sprout,
@@ -211,22 +215,38 @@ export default function DashboardPage() {
   // Live vom DWD (Radar + amtliche Warnungen) - getrennt geladen, damit die
   // Startseite nicht auf den DWD-Server wartet.
   const [wetterLive, setWetterLive] = useState<{ regen: RegenLage[]; warnungen: DwdWarnung[] } | null>(null);
-  // Startseite selbst gestalten: Größe je Kachel (profiles.startseite), fehlend = Mittel
+  // Startseite selbst gestalten (profiles.startseite): Größe je Kachel
+  // (fehlend = Mittel) und eigene Reihenfolge ("_reihenfolge", fehlend =
+  // automatisch: groß vor mittel vor klein, darin nach Dringlichkeit).
   const [groessen, setGroessen] = useState<Record<string, Groesse>>({});
+  const [reihenfolge, setReihenfolge] = useState<string[] | null>(null);
   const [anpassen, setAnpassen] = useState(false);
+  const [ziehe, setZiehe] = useState<string | null>(null);
+  const [ueber, setUeber] = useState<string | null>(null);
   useEffect(() => {
-    setGroessen((profile?.startseite as Record<string, Groesse> | null | undefined) ?? {});
+    const roh = (profile?.startseite ?? {}) as Record<string, unknown>;
+    const g: Record<string, Groesse> = {};
+    for (const [k, v] of Object.entries(roh)) if (v === "G" || v === "M" || v === "K" || v === "aus") g[k] = v;
+    setGroessen(g);
+    setReihenfolge(Array.isArray(roh._reihenfolge) ? roh._reihenfolge.filter((x): x is string => typeof x === "string") : null);
   }, [profile?.startseite]);
-  async function groessenSpeichern(neu: Record<string, Groesse>) {
-    const vorher = groessen;
-    setGroessen(neu);
+  async function startseiteSpeichern(g: Record<string, Groesse>, r: string[] | null) {
+    const vorG = groessen;
+    const vorR = reihenfolge;
+    setGroessen(g);
+    setReihenfolge(r);
     if (!profile) return;
-    const { error } = await getSupabaseClient().from("profiles").update({ startseite: neu }).eq("id", profile.id);
+    const { error } = await getSupabaseClient()
+      .from("profiles")
+      .update({ startseite: r ? { ...g, _reihenfolge: r } : g })
+      .eq("id", profile.id);
     if (error) {
-      setGroessen(vorher);
+      setGroessen(vorG);
+      setReihenfolge(vorR);
       alert(`Konnte nicht gespeichert werden: ${error.message}`);
     }
   }
+  const groessenSpeichern = (neu: Record<string, Groesse>) => startseiteSpeichern(neu, reihenfolge);
   function groesseSetzen(id: string, g: Groesse) {
     const neu = { ...groessen };
     if (g === "M") delete neu[id];
@@ -1344,10 +1364,47 @@ export default function DashboardPage() {
 
   const TON_RANG = { rot: 0, gelb: 1, ruhig: 2 };
   const groesseVon = (id: string) => groessen[id] ?? "M";
-  const sortiert = kacheln
-    .map((k, i) => ({ ...k, i }))
-    .sort((a, b) => TON_RANG[a.ton] - TON_RANG[b.ton] || a.i - b.i);
   const ausgeblendet = kacheln.filter((k) => groesseVon(k.id) === "aus");
+  // Anzeige-Reihenfolge. Eigene Reihenfolge: so wie gezogen, rote Kacheln
+  // rücken nach oben (Nutzer-Entscheidung 2026-11-29) - nur nicht beim
+  // Anpassen, damit nichts unter der Hand springt. Ohne eigene Reihenfolge
+  // wie bisher: groß > mittel > klein, darin nach Dringlichkeit.
+  const sichtbar = kacheln.map((k, i) => ({ ...k, i })).filter((k) => groesseVon(k.id) !== "aus");
+  const anzeige = reihenfolge
+    ? (() => {
+        const pos = (k: { id: string; i: number }) => {
+          const p = reihenfolge.indexOf(k.id);
+          return p < 0 ? 1000 + k.i : p;
+        };
+        const rotZuerst = (k: { ton: Kachel["ton"] }) => (!anpassen && k.ton === "rot" ? 0 : 1);
+        return [...sichtbar].sort((a, b) => rotZuerst(a) - rotZuerst(b) || pos(a) - pos(b));
+      })()
+    : [...sichtbar]
+        .sort((a, b) => TON_RANG[a.ton] - TON_RANG[b.ton] || a.i - b.i)
+        .sort((a, b) => "GMK".indexOf(groesseVon(a.id)) - "GMK".indexOf(groesseVon(b.id)));
+  // Verschieben: ausgehend von der jetzt sichtbaren Reihenfolge (ausgeblendete
+  // hinten anhängen, damit sie beim Einblenden einen Platz haben).
+  function reihenfolgeAus(ids: string[]) {
+    startseiteSpeichern(groessen, [...ids, ...ausgeblendet.map((k) => k.id).filter((id) => !ids.includes(id))]);
+  }
+  function schieben(id: string, richtung: -1 | 1) {
+    const ids = anzeige.map((k) => k.id);
+    const i = ids.indexOf(id);
+    const j = i + richtung;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    reihenfolgeAus(ids);
+  }
+  function ablegen(id: string, zielId: string) {
+    if (id === zielId) return;
+    const ids = anzeige.map((k) => k.id);
+    const von = ids.indexOf(id);
+    const nach = ids.indexOf(zielId);
+    if (von < 0 || nach < 0) return;
+    ids.splice(von, 1);
+    ids.splice(nach, 0, id);
+    reihenfolgeAus(ids);
+  }
 
   const fehlerListe = Object.values(fehler);
 
@@ -1369,11 +1426,20 @@ export default function DashboardPage() {
         <div className="-mt-4 flex flex-wrap items-center justify-end gap-3 text-sm">
           {anpassen ? (
             <>
-              <span className="text-neutral-500">Je Kachel Größe wählen: G = groß, M = mittel, K = klein, Aus = ausblenden.</span>
+              <span className="text-neutral-500">
+                Kacheln an eine andere Stelle ziehen oder mit ‹ › verschieben; Größe: G = groß, M = mittel, K = klein, Aus = ausblenden. Rote Kacheln rücken im Alltag
+                nach oben.
+              </span>
               <button type="button" className="btn-secondary" onClick={() => groessenSpeichern({})}>
                 <RotateCcw className="h-4 w-4" />
                 Alles mittel
               </button>
+              {reihenfolge && (
+                <button type="button" className="btn-secondary" onClick={() => startseiteSpeichern(groessen, null)} title="Eigene Reihenfolge verwerfen: groß vor mittel vor klein, darin nach Dringlichkeit">
+                  <ListRestart className="h-4 w-4" />
+                  Automatisch anordnen
+                </button>
+              )}
               <button type="button" className="btn" onClick={() => setAnpassen(false)}>
                 Fertig
               </button>
@@ -1389,32 +1455,78 @@ export default function DashboardPage() {
 
       {/* Raster (Nutzer-Vorgabe 2026-11-28): 3 Spalten, feste Zeilen.
           Klein = 1 Feld, Mittel = 1 Spalte x 2 Zeilen, Groß = 2 x 2 (Fläche
-          von vier kleinen) - neben einer großen passen eine mittlere oder
-          zwei kleine. Reihenfolge groß > mittel > klein, darin nach
-          Dringlichkeit; Lücken füllt das Raster selbst (dense).
-          Handy: 2 Spalten, Höhe nach Inhalt. */}
+          von vier kleinen). Reihenfolge siehe "anzeige"; Lücken füllt das
+          Raster selbst (dense). Handy: 2 Spalten, Höhe nach Inhalt.
+          Anpassen: ziehen (Maus) oder ‹ › (auch Handy); Inhalt dann nicht
+          klickbar, damit man beim Ziehen keinen Link erwischt. */}
       <div className="grid grid-flow-row-dense grid-cols-2 gap-4 md:auto-rows-[10rem] xl:grid-cols-3">
-        {sortiert
-          .filter((k) => groesseVon(k.id) !== "aus")
-          .sort((a, b) => "GMK".indexOf(groesseVon(a.id)) - "GMK".indexOf(groesseVon(b.id)))
-          .map((k) => {
-            const g = groesseVon(k.id) as "G" | "M" | "K";
-            return (
-              <div
-                key={k.id}
-                className={`relative min-w-0 ${
-                  g === "G" ? "col-span-2 md:row-span-2" : g === "M" ? "col-span-2 md:col-span-1 md:row-span-2" : "col-span-1"
-                } ${anpassen ? "rounded-xl outline-dashed outline-2 outline-offset-2 outline-emerald-300" : ""}`}
-              >
-                <div className="h-full">{g === "K" ? k.klein() : k.liste(g)}</div>
-                {anpassen && (
-                  <div className="absolute bottom-2 right-2 z-10">
+        {anzeige.map((k, pos) => {
+          const g = groesseVon(k.id) as "G" | "M" | "K";
+          return (
+            <div
+              key={k.id}
+              draggable={anpassen}
+              onDragStart={(e) => {
+                setZiehe(k.id);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", k.id);
+              }}
+              onDragOver={(e) => {
+                if (!ziehe) return;
+                e.preventDefault();
+                if (ueber !== k.id) setUeber(k.id);
+              }}
+              onDragLeave={() => ueber === k.id && setUeber(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (ziehe) ablegen(ziehe, k.id);
+                setZiehe(null);
+                setUeber(null);
+              }}
+              onDragEnd={() => {
+                setZiehe(null);
+                setUeber(null);
+              }}
+              className={`relative min-w-0 ${
+                g === "G" ? "col-span-2 md:row-span-2" : g === "M" ? "col-span-2 md:col-span-1 md:row-span-2" : "col-span-1"
+              } ${
+                anpassen
+                  ? `cursor-grab rounded-xl outline-dashed outline-2 outline-offset-2 ${ueber === k.id && ziehe !== k.id ? "outline-emerald-600" : "outline-emerald-300"} ${ziehe === k.id ? "opacity-40" : ""}`
+                  : ""
+              }`}
+            >
+              <div className={`h-full ${anpassen ? "pointer-events-none select-none" : ""}`}>{g === "K" ? k.klein() : k.liste(g)}</div>
+              {anpassen && (
+                <>
+                  <GripHorizontal className="absolute left-1/2 top-0.5 z-10 h-4 w-4 -translate-x-1/2 text-emerald-500" aria-hidden />
+                  <div className="absolute bottom-2 left-2 right-2 z-10 flex flex-wrap items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      className="rounded-lg border border-emerald-300 bg-white p-1 text-neutral-600 shadow-sm hover:bg-emerald-50 disabled:opacity-30"
+                      onClick={() => schieben(k.id, -1)}
+                      disabled={pos === 0}
+                      aria-label={`${k.titel} nach vorne`}
+                      title="Nach vorne"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-lg border border-emerald-300 bg-white p-1 text-neutral-600 shadow-sm hover:bg-emerald-50 disabled:opacity-30"
+                      onClick={() => schieben(k.id, 1)}
+                      disabled={pos === anzeige.length - 1}
+                      aria-label={`${k.titel} nach hinten`}
+                      title="Nach hinten"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
                     <GroessenWahl id={k.id} titel={k.titel} wert={g} onChange={groesseSetzen} />
                   </div>
-                )}
-              </div>
-            );
-          })}
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {anpassen && ausgeblendet.length > 0 && (
