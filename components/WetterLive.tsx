@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CloudRain, RefreshCw } from "lucide-react";
 import {
+  RADAR_LEGENDE,
   REGEN_AB_MMH,
   WARNSTUFE,
   regenFarbe,
@@ -175,16 +176,22 @@ export default function WetterLive({ felder }: { felder: PunktFeld[] }) {
                         {feldListe(l)}
                       </td>
                       <td className={`py-1.5 pr-3 ${regen ? "font-medium text-blue-900" : "text-neutral-600"}`}>{regenText(l)}</td>
-                      <td className="hidden py-1.5 pr-3 md:table-cell">
-                        <div className="flex h-4 min-w-[220px] gap-px">
-                          {l.werte.map((w) => (
-                            <span
-                              key={w.zeit}
-                              title={`${zeitText(w.zeit)}: ${w.mmh === null ? "keine Daten" : `${w.mmh.toLocaleString("de-DE", { maximumFractionDigits: 1 })} mm/h`}${w.vorhersage ? " (Vorhersage)" : ""}`}
-                              className={`flex-1 ${w.vorhersage ? "" : "opacity-60"}`}
-                              style={{ background: regenFarbe(w.mmh) ?? (w.vorhersage ? "#eef2f7" : "#e5e7eb") }}
-                            />
-                          ))}
+                      <td className="hidden py-1.5 pr-3 align-middle md:table-cell">
+                        <div className="flex h-5 min-w-[240px] items-stretch gap-[2px]">
+                          {l.werte.map((w, i) => {
+                            const farbe = regenFarbe(w.mmh);
+                            const jetzt = i > 0 && w.vorhersage && !l.werte[i - 1].vorhersage;
+                            return (
+                              <span key={w.zeit} className="flex flex-1 items-stretch gap-[2px]">
+                                {jetzt && <span className="-my-0.5 w-0.5 shrink-0 rounded-full bg-neutral-800" title="Jetzt: links gemessen, rechts Vorhersage" />}
+                                <span
+                                  title={`${zeitText(w.zeit)}: ${w.mmh === null ? "keine Daten" : `${w.mmh.toLocaleString("de-DE", { maximumFractionDigits: 1 })} mm/h`}${w.vorhersage ? " (Vorhersage)" : " (gemessen)"}`}
+                                  className={`flex-1 rounded-[4px] ${farbe ? "shadow-[inset_0_0_0_1px_rgba(0,0,0,0.18)]" : w.mmh === null ? "bg-[repeating-linear-gradient(45deg,#e5e7eb_0_2px,#f8fafc_2px_4px)]" : w.vorhersage ? "bg-slate-100" : "bg-neutral-200/70"}`}
+                                  style={farbe ? { background: farbe } : undefined}
+                                />
+                              </span>
+                            );
+                          })}
                         </div>
                       </td>
                       <td className="py-1.5 text-right tabular-nums">{l.summe >= 0.05 ? fmtMm(l.summe) : "–"}</td>
@@ -193,7 +200,18 @@ export default function WetterLive({ felder }: { felder: PunktFeld[] }) {
                 })}
               </tbody>
             </table>
-            <p className="mt-1 hidden text-[11px] text-neutral-500 md:block">Blasse Kästchen = gemessen, kräftige = Vorhersage (je 5 Minuten).</p>
+            <div className="mt-1 hidden flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-neutral-500 md:flex">
+              <span>Je Kästchen 5 Minuten · links vom schwarzen Strich gemessen, rechts Vorhersage · grau = trocken, schraffiert = keine Daten</span>
+              <span className="flex items-center gap-0.5">
+                mm/h
+                {RADAR_LEGENDE.filter((_, i) => i % 2 === 0 || i < 4).map(([ab, farbe]) => (
+                  <span key={ab} className="ml-1 flex items-center gap-0.5">
+                    <span className="inline-block h-3 w-3 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.18)]" style={{ background: farbe }} />
+                    {ab.toLocaleString("de-DE")}
+                  </span>
+                ))}
+              </span>
+            </div>
           </div>
         )}
 

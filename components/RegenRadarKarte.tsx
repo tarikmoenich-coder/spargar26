@@ -13,7 +13,9 @@ import { RADAR_LEGENDE, radarBildUrl, type PunktFeld } from "@/lib/dwdLive";
 const RAND_LAT = 0.5;
 const RAND_LNG = 0.75;
 
-export default function RegenRadarKarte({ felder, referenz }: { felder: PunktFeld[]; referenz: string | null }) {
+// kompakt: für die Startseiten-Kachel (Karte füllt die Kachel, kurze
+// Zeitangabe, ohne Legende).
+export default function RegenRadarKarte({ felder, referenz, kompakt = false }: { felder: PunktFeld[]; referenz: string | null; kompakt?: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [bereit, setBereit] = useState(false);
@@ -69,6 +71,7 @@ export default function RegenRadarKarte({ felder, referenz }: { felder: PunktFel
         [rahmen.west - 0.15, rahmen.sued - 0.1],
         [rahmen.ost + 0.15, rahmen.nord + 0.1],
       ],
+      fitBoundsOptions: { padding: kompakt ? 8 : 20 },
       maxBounds: [
         [rahmen.west - RAND_LNG * 1.6, rahmen.sued - RAND_LAT * 1.6],
         [rahmen.ost + RAND_LNG * 1.6, rahmen.nord + RAND_LAT * 1.6],
@@ -76,7 +79,7 @@ export default function RegenRadarKarte({ felder, referenz }: { felder: PunktFel
       attributionControl: { compact: true },
     });
     mapRef.current = map;
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    if (!kompakt) map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     map.on("load", () => {
       const w = rahmen.west - RAND_LNG;
       const s = rahmen.sued - RAND_LAT;
@@ -136,6 +139,8 @@ export default function RegenRadarKarte({ felder, referenz }: { felder: PunktFel
         map.getCanvas().style.cursor = "";
         popup.remove();
       });
+      // Kachel: Quellenhinweis eingeklappt (über das i weiter erreichbar)
+      if (kompakt) container.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       setBereit(true);
     });
     return () => {
@@ -143,7 +148,7 @@ export default function RegenRadarKarte({ felder, referenz }: { felder: PunktFel
       mapRef.current = null;
       setBereit(false);
     };
-  }, [rahmen, punkte, zeiten]);
+  }, [rahmen, punkte, zeiten, kompakt]);
 
   // sichtbares Bild umschalten
   useEffect(() => {
@@ -165,17 +170,17 @@ export default function RegenRadarKarte({ felder, referenz }: { felder: PunktFel
   const diffMin = Math.round((zeit.getTime() - new Date(zeiten[jetztIndex]).getTime()) / 60e3);
 
   return (
-    <div className="flex flex-col gap-2">
-      <div ref={container} className="h-[55vh] min-h-[320px] w-full overflow-hidden rounded-lg border border-linie" />
-      <div className="flex flex-wrap items-center gap-3 text-sm">
+    <div className={kompakt ? "flex h-full min-h-0 flex-col gap-1.5" : "flex flex-col gap-2"}>
+      <div ref={container} className={`w-full overflow-hidden rounded-lg border border-linie ${kompakt ? "min-h-[150px] flex-1" : "h-[55vh] min-h-[320px]"}`} />
+      <div className={`flex items-center ${kompakt ? "gap-2 text-xs" : "flex-wrap gap-3 text-sm"}`}>
         <button
           type="button"
-          className="btn-secondary flex items-center gap-1"
+          className={`btn-secondary flex shrink-0 items-center gap-1 ${kompakt ? "!px-2 !py-1" : ""}`}
           onClick={() => setLaeuft((x) => !x)}
           aria-label={laeuft ? "Anhalten" : "Abspielen"}
         >
           {laeuft ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-          {laeuft ? "Anhalten" : "Abspielen"}
+          {!kompakt && (laeuft ? "Anhalten" : "Abspielen")}
         </button>
         <input
           type="range"
@@ -186,15 +191,25 @@ export default function RegenRadarKarte({ felder, referenz }: { felder: PunktFel
             setLaeuft(false);
             setBild(Number(e.target.value));
           }}
-          className="min-w-[160px] flex-1"
+          className={`flex-1 ${kompakt ? "min-w-[60px]" : "min-w-[160px]"}`}
           aria-label="Zeitpunkt"
         />
-        <span className={`w-40 tabular-nums ${diffMin > 0 ? "text-blue-800" : "text-neutral-700"}`}>
+        <span className={`shrink-0 tabular-nums ${kompakt ? "" : "w-40"} ${diffMin > 0 ? "text-blue-800" : "text-neutral-700"}`}>
           {zeit.toLocaleTimeString("de-DE", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit" })}{" "}
-          {diffMin === 0 ? "(letzte Messung)" : diffMin < 0 ? `(${diffMin} min)` : `(Vorhersage +${diffMin} min)`}
+          {kompakt
+            ? diffMin === 0
+              ? "(gemessen)"
+              : diffMin < 0
+                ? `(${diffMin} min)`
+                : `(+${diffMin} min)`
+            : diffMin === 0
+              ? "(letzte Messung)"
+              : diffMin < 0
+                ? `(${diffMin} min)`
+                : `(Vorhersage +${diffMin} min)`}
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-1 text-[11px] text-neutral-600">
+      <div className={`flex flex-wrap items-center gap-1 text-[11px] text-neutral-600 ${kompakt ? "hidden" : ""}`}>
         <span className="mr-1">mm/h</span>
         {RADAR_LEGENDE.filter((_, i) => i % 2 === 0 || i < 4).map(([ab, farbe]) => (
           <span key={ab} className="flex items-center gap-0.5">

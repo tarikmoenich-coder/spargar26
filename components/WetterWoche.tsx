@@ -7,6 +7,7 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -27,6 +28,7 @@ import {
   Cloudy,
   Droplets,
   Moon,
+  Radar,
   Sun,
   Thermometer,
   Wind,
@@ -50,6 +52,7 @@ import {
   type WetterStunde,
   type WetterTag,
 } from "@/lib/wetter";
+import type { PunktFeld } from "@/lib/dwdLive";
 
 const SYMBOL: Record<WetterArt, { Icon: LucideIcon; farbe: string }> = {
   sonne: { Icon: Sun, farbe: "text-amber-500" },
@@ -116,14 +119,15 @@ function regenKurz(t: WetterTag): string {
   return t.regen_wahrsch_max !== null ? `${t.regen_wahrsch_max} %` : fmtMm(t.regen);
 }
 
-export type Modus = "temp" | "wind";
+export type Modus = "temp" | "wind" | "radar";
 
 // Umschalter Temperatur/Wind; Auswahl je Browser gemerkt (nur Komfort)
 function useModus(): [Modus, (m: Modus) => void] {
   const [modus, setModus] = useState<Modus>("temp");
   useEffect(() => {
     try {
-      if (localStorage.getItem("wetter7-modus") === "wind") setModus("wind");
+      const m = localStorage.getItem("wetter7-modus");
+      if (m === "wind" || m === "radar") setModus(m);
     } catch {
       /* ohne Speicher: Temperatur */
     }
@@ -141,20 +145,23 @@ function useModus(): [Modus, (m: Modus) => void] {
   ];
 }
 
-function Kopf({ ort, modus, onModus }: { ort: string | null; modus?: Modus; onModus?: (m: Modus) => void }) {
+function Kopf({ ort, modus, onModus, kurz }: { ort: string | null; modus?: Modus; onModus?: (m: Modus) => void; kurz?: boolean }) {
   return (
     <div className="flex items-center gap-2">
       <span className="rounded-lg bg-sky-50 p-2 text-sky-700">
-        {modus === "wind" ? <Wind className="h-4 w-4" /> : <CloudSun className="h-4 w-4" />}
+        {modus === "wind" ? <Wind className="h-4 w-4" /> : modus === "radar" ? <Radar className="h-4 w-4" /> : <CloudSun className="h-4 w-4" />}
       </span>
-      <h2 className="whitespace-nowrap font-semibold text-neutral-900">7-Tage-Wetter</h2>
-      {ort && <span className="hidden truncate text-xs text-neutral-500 sm:inline">{ort}</span>}
+      <h2 className="whitespace-nowrap font-semibold text-neutral-900" title={ort ?? undefined}>
+        {modus === "radar" ? "Regenradar" : "7-Tage-Wetter"}
+      </h2>
+      {ort && !kurz && modus !== "radar" && <span className="hidden truncate text-xs text-neutral-500 sm:inline">{ort}</span>}
       {onModus && (
         <div role="radiogroup" aria-label="Ansicht" className="ml-auto inline-flex shrink-0 overflow-hidden rounded-lg border border-linie text-xs">
           {(
             [
               ["temp", "Wetter", Thermometer],
               ["wind", "Wind", Wind],
+              ["radar", "Radar", Radar],
             ] as const
           ).map(([m, text, Icon]) => (
             <button
@@ -163,10 +170,12 @@ function Kopf({ ort, modus, onModus }: { ort: string | null; modus?: Modus; onMo
               role="radio"
               aria-checked={modus === m}
               onClick={() => onModus(m)}
-              className={`flex items-center gap-1 px-2 py-1 font-medium ${modus === m ? "bg-sky-600 text-white" : "text-neutral-600 hover:bg-sky-50"}`}
+              title={text}
+              aria-label={text}
+              className={`flex items-center gap-1 py-1 font-medium ${kurz ? "px-1.5" : "px-2"} ${modus === m ? "bg-sky-600 text-white" : "text-neutral-600 hover:bg-sky-50"}`}
             >
               <Icon className="h-3.5 w-3.5" />
-              {text}
+              <span className={kurz ? "hidden 2xl:inline" : "hidden sm:inline"}>{text}</span>
             </button>
           ))}
         </div>
@@ -178,7 +187,16 @@ function Kopf({ ort, modus, onModus }: { ort: string | null; modus?: Modus; onMo
   );
 }
 
-type Props = { tage: WetterTag[]; heute: string; ort: string | null; laedt?: boolean; fehler?: string | null };
+type Props = {
+  tage: WetterTag[];
+  heute: string;
+  ort: string | null;
+  laedt?: boolean;
+  fehler?: string | null;
+  // für den Umschalter "Radar"
+  felder?: PunktFeld[];
+  referenz?: string | null;
+};
 
 function Rahmen({
   children,
@@ -188,6 +206,7 @@ function Rahmen({
   fehler,
   modus,
   onModus,
+  kurz,
 }: {
   children: React.ReactNode;
   ort: string | null;
@@ -196,10 +215,11 @@ function Rahmen({
   fehler?: string | null;
   modus?: Modus;
   onModus?: (m: Modus) => void;
+  kurz?: boolean;
 }) {
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-linie bg-white p-5 shadow-card">
-      <Kopf ort={ort} modus={modus} onModus={onModus} />
+      <Kopf ort={ort} modus={modus} onModus={onModus} kurz={kurz} />
       {fehler ? (
         <p className="mt-2 text-sm text-beere-700" title={fehler}>
           Konnte nicht geladen werden.
@@ -225,12 +245,18 @@ const kmhZahl = (ms: number | null | undefined) => (ms == null ? null : Math.rou
 
 // Mittlere Kachel: eine Zeile je Tag, Temperaturspanne als Balken über die
 // Spanne der ganzen Woche (wie iOS/Android-Wetter).
-export function WetterWocheListe({ tage, heute, ort, laedt, fehler }: Props) {
+export function WetterWocheListe({ tage, heute, ort, laedt, fehler, felder = [], referenz = null }: Props) {
   const [modus, setModus] = useModus();
   const woche = wocheTage(tage, heute);
+  if (modus === "radar")
+    return (
+      <Rahmen ort={ort} leer={false} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus} kurz>
+        <RadarMini felder={felder} referenz={referenz} />
+      </Rahmen>
+    );
   if (modus === "wind")
     return (
-      <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
+      <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus} kurz>
         <WindListe woche={woche} heute={heute} />
       </Rahmen>
     );
@@ -240,7 +266,7 @@ export function WetterWocheListe({ tage, heute, ort, laedt, fehler }: Props) {
   const hi = maxs.length ? Math.max(...maxs) : 1;
   const span = Math.max(1, hi - lo);
   return (
-    <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
+    <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus} kurz>
       <ul className="mt-1 flex min-h-0 flex-1 flex-col justify-between divide-y divide-linie text-sm">
         {woche.map((t) => {
           const von = t.tmin === null ? 0 : ((t.tmin - lo) / span) * 100;
@@ -279,11 +305,17 @@ export function WetterWocheListe({ tage, heute, ort, laedt, fehler }: Props) {
 // Linien als SVG (gestreckt), Punkte/Zahlen als HTML, damit nichts verzerrt.
 type GrafikProps = Props & { stunden?: WetterStunde[]; lat?: number | null; lng?: number | null };
 
-export function WetterWocheGrafik({ tage, stunden = [], lat = null, lng = null, heute, ort, laedt, fehler }: GrafikProps) {
+export function WetterWocheGrafik({ tage, stunden = [], lat = null, lng = null, heute, ort, laedt, fehler, felder = [], referenz = null }: GrafikProps) {
   const [offen, setOffen] = useState<string | null>(null);
   const [modus, setModus] = useModus();
   const woche = wocheTage(tage, heute);
   const n = woche.length;
+  if (modus === "radar")
+    return (
+      <Rahmen ort={ort} leer={false} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
+        <RadarMini felder={felder} referenz={referenz} />
+      </Rahmen>
+    );
   const tagStunden = offen ? stundenVonTag(stunden, offen) : [];
   const offenerTag = woche.find((t) => t.datum === offen);
   return (
@@ -771,5 +803,21 @@ function WindListe({ woche, heute }: { woche: WetterTag[]; heute: string }) {
         km/h: stärkste Stunde (blau) bis Böe (orange); <span className="font-medium text-emerald-700">┆ 10 km/h</span> = Folie / Pflanzenschutz; gelb ab 50, rot ab 75
       </p>
     </>
+  );
+}
+
+// ---- Radar --------------------------------------------------------------------
+const RegenRadarKarte = dynamic(() => import("@/components/RegenRadarKarte"), {
+  ssr: false,
+  loading: () => <p className="mt-2 text-sm text-neutral-400">Karte lädt …</p>,
+});
+
+function RadarMini({ felder, referenz }: { felder: PunktFeld[]; referenz: string | null }) {
+  if (felder.filter((f) => f.lat !== null && f.lng !== null).length === 0)
+    return <p className="mt-2 text-sm text-neutral-500">Keine Feldkoordinaten für die Karte.</p>;
+  return (
+    <div className="mt-2 flex min-h-0 flex-1 flex-col">
+      <RegenRadarKarte felder={felder} referenz={referenz} kompakt />
+    </div>
   );
 }

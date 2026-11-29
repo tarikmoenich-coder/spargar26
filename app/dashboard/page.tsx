@@ -52,7 +52,7 @@ import { useControllingCounts } from "@/lib/useControllingCounts";
 import { datumLang, kalenderwoche, tagesplanBerechnen, wochentagVon } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden } from "@/lib/tagesplanLaden";
 import { ARTEN } from "@/components/VorschlagKnopf";
-import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnungenLaden, type DwdWarnung, type RegenLage } from "@/lib/dwdLive";
+import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnungenLaden, type DwdWarnung, type PunktFeld, type RegenLage } from "@/lib/dwdLive";
 import { regenText } from "@/components/WetterLive";
 import { WetterWocheGrafik, WetterWocheListe, wetterIcon, wocheTage } from "@/components/WetterWoche";
 import { KULTUR_TEXT, WETTER_ART_TEXT, fmtGrad, fmtMm, fmtSonne, fmtWindVoll, ortsDatum, ortsStunde, tageswerte, umschwuenge, veraltet, wetterArt, wetterLaden, type FrostNacht, type Umschwung, type WetterStunde, type WetterTag } from "@/lib/wetter";
@@ -134,7 +134,7 @@ interface Daten {
   ebFelder: { feld: string; personen: number; praemie: number }[];
   spinnen: Spinne[];
   spinnenUeberfaellig: number;
-  wetter: { frost: FrostNacht[]; tage: WetterTag[]; stunden: WetterStunde[]; umschwuenge: Umschwung[]; ort: string | null; lat: number | null; lng: number | null; veraltet: boolean; vorhanden: boolean };
+  wetter: { frost: FrostNacht[]; tage: WetterTag[]; stunden: WetterStunde[]; felder: PunktFeld[]; umschwuenge: Umschwung[]; ort: string | null; lat: number | null; lng: number | null; veraltet: boolean; vorhanden: boolean };
   ebPersonen: number;
   ebSumme: number;
   spHeuteKg: number;
@@ -170,7 +170,7 @@ const LEER: Daten = {
   ebFelder: [],
   spinnen: [],
   spinnenUeberfaellig: 0,
-  wetter: { frost: [], tage: [], stunden: [], umschwuenge: [], ort: null, lat: null, lng: null, veraltet: false, vorhanden: false },
+  wetter: { frost: [], tage: [], stunden: [], felder: [], umschwuenge: [], ort: null, lat: null, lng: null, veraltet: false, vorhanden: false },
   ebPersonen: 0,
   ebSumme: 0,
   spHeuteKg: 0,
@@ -560,6 +560,7 @@ export default function DashboardPage() {
         lat: station ? Number(station.lat) : null,
         lng: station ? Number(station.lng) : null,
         stunden: w.stunden,
+        felder: punktFelder,
         veraltet: !!station && veraltet(station),
         vorhanden: w.stunden.length > 0,
       };
@@ -1255,6 +1256,7 @@ export default function DashboardPage() {
     const w = d.wetter;
     const woche = wocheTage(w.tage, heute);
     const erster = woche[0];
+    const radarReferenz = wetterLive?.regen.find((l) => l.referenz)?.referenz ?? null;
     kacheln.push({
       id: "wetter7",
       titel: "7-Tage-Wetter",
@@ -1277,9 +1279,9 @@ export default function DashboardPage() {
       ),
       liste: (g) =>
         g === "G" ? (
-          <WetterWocheGrafik tage={w.tage} stunden={w.stunden} lat={w.lat} lng={w.lng} heute={heute} ort={w.ort} laedt={laedt} fehler={fehler.wetter} />
+          <WetterWocheGrafik tage={w.tage} stunden={w.stunden} lat={w.lat} lng={w.lng} heute={heute} ort={w.ort} laedt={laedt} fehler={fehler.wetter} felder={w.felder} referenz={radarReferenz} />
         ) : (
-          <WetterWocheListe tage={w.tage} heute={heute} ort={w.ort} laedt={laedt} fehler={fehler.wetter} />
+          <WetterWocheListe tage={w.tage} heute={heute} ort={w.ort} laedt={laedt} fehler={fehler.wetter} felder={w.felder} referenz={radarReferenz} />
         ),
     });
   }
