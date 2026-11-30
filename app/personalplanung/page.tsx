@@ -50,6 +50,8 @@ import DokumentKameraAufnahme from "@/components/DokumentKameraAufnahme";
 import { CalendarRange, Pencil, Trash2 } from "lucide-react";
 
 import { darf } from "@/lib/rollen";
+import { leistungLaden, type LeistungSaison } from "@/lib/leistung";
+import { LeistungSchild } from "@/components/LeistungHistorie";
 import { heuteLokalIso } from "@/lib/datum";
 const emptyForm = {
   personal_nr: "",
@@ -71,6 +73,9 @@ export default function PersonalplanungPage() {
   const { profile } = useProfile();
   const bereiche = useBereiche(profile);
   const canEdit = darf(profile, "personal.planung:S");
+  // Leistungshistorie (Nutzer-Wunsch 2026-11-30): nur HR/Geschäftsführung
+  const darfLeistung = darf(profile, "personal.leistung:L");
+  const [leistung, setLeistung] = useState<Record<string, LeistungSaison[]>>({});
 
   const [kandidaten, setKandidaten] = useState<PersonalKandidat[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -222,6 +227,22 @@ export default function PersonalplanungPage() {
   useEffect(() => {
     load();
   }, []);
+
+  // Leistungshistorie nachladen, sobald Recht und Kandidaten da sind
+  // (im Hintergrund, die Liste wartet nicht darauf)
+  const leistungIds = darfLeistung
+    ? Array.from(new Set(kandidaten.map((k) => k.verknuepfter_employee_id ?? k.aktivierter_employee_id ?? "").filter(Boolean))).sort().join(",")
+    : "";
+  useEffect(() => {
+    if (!leistungIds) return;
+    let aktuell = true;
+    leistungLaden(leistungIds.split(",")).then(({ daten }) => {
+      if (aktuell) setLeistung(daten);
+    });
+    return () => {
+      aktuell = false;
+    };
+  }, [leistungIds]);
 
   // "Belegt" zählt employees UND alle nicht-stornierten Kandidaten - eine
   // stornierte Reservierung gibt ihre Nummer sofort wieder frei (siehe
@@ -1947,6 +1968,11 @@ export default function PersonalplanungPage() {
                     Reserve
                   </th>
                   <th>Verknüpft</th>
+                  {darfLeistung && (
+                    <th title="Leistung früherer Saisons (Spargel, Erdbeeren, Zuckermais gegen den Schnitt am selben Tag), Aufenthalt, 0-Stunden-Tage. Klick auf den Eintrag: alle Saisons. Nur Hinweis – entschieden wird von Hand.">
+                      Leistung
+                    </th>
+                  )}
                   <th>Notiz</th>
                   {canEdit && <th></th>}
                 </tr>
@@ -2152,6 +2178,11 @@ export default function PersonalplanungPage() {
                           "—"
                         )}
                       </td>
+                      {darfLeistung && (
+                        <td>
+                          <LeistungSchild saisons={leistung[k.verknuepfter_employee_id ?? k.aktivierter_employee_id ?? ""]} />
+                        </td>
+                      )}
                       <td>{k.notiz ?? "—"}</td>
                       {canEdit && (
                         <td>
