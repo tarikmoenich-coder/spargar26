@@ -1,4 +1,4 @@
-// 7-Tage-Wetter wie in Wetter-Apps: Piktogramm je Tag, Min/Max, Regen,
+// 7- bzw. 10-Tage-Wetter wie in Wetter-Apps (Tag 8–10 als Tendenz): Piktogramm je Tag, Min/Max, Regen,
 // Sonne, Wind mit Böen und Richtung, Taupunkt.
 // Liste (mittlere Kachel), Spalten mit Temperaturkurve (große Kachel) und
 // das Symbol allein (kleine Kachel, /wetter). Daten: tageswerte() aus
@@ -82,10 +82,35 @@ export function WetterSymbol({ tag, className = "h-6 w-6" }: { tag: WetterTag; c
   return <Icon className={`${className} ${farbe} shrink-0`} aria-label={WETTER_ART_TEXT[art]} />;
 }
 
-// Heute (falls noch genug Stunden übrig) plus die folgenden Tage, max. 7.
-export function wocheTage(tage: WetterTag[], heute: string): WetterTag[] {
-  return tage.filter((t) => t.datum > heute || (t.datum === heute && t.stunden >= 4)).slice(0, 7);
+// Heute (falls noch genug Stunden übrig) plus die folgenden Tage, max. 7
+// bzw. 10. Der angeschnittene letzte MOSMIX-Tag (Vorhersage endet nach 240 h)
+// fällt weg, sonst wären Min/Max nur aus wenigen Stunden.
+export function wocheTage(tage: WetterTag[], heute: string, anzahl: Anzahl = 7): WetterTag[] {
+  return tage.filter((t) => (t.datum === heute ? t.stunden >= 4 : t.datum > heute && t.stunden >= 18)).slice(0, anzahl);
 }
+
+// Ab dem 8. Tag nur noch Tendenz (Nutzer 2026-11-30): blasser dargestellt
+export const TENDENZ_AB = 7;
+const istTendenz = (i: number) => i >= TENDENZ_AB;
+const TENDENZ_TEXT = "Tendenz: ab Tag 8 nur grobe Richtung, nicht für einzelne Tage planen";
+
+// Trennzeile in der Liste vor Tag 8
+function TendenzMarke() {
+  return (
+    <p className="pb-px text-[10px] font-medium uppercase tracking-wide text-neutral-400" title={TENDENZ_TEXT}>
+      Tendenz · unsicher
+    </p>
+  );
+}
+
+// Grauer Hintergrund hinter den Tendenz-Spalten (Grafik)
+function TendenzBand({ n }: { n: number }) {
+  if (n <= TENDENZ_AB) return null;
+  return (
+    <div className="pointer-events-none absolute inset-y-0 right-0 rounded-md bg-neutral-100" style={{ left: `${(TENDENZ_AB / n) * 100}%` }} title={TENDENZ_TEXT} />
+  );
+}
+const blass = (i: number) => (istTendenz(i) ? "opacity-50" : "");
 
 const WOCHENTAG = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 function tagName(datum: string, heute: string): string {
@@ -120,6 +145,30 @@ function regenKurz(t: WetterTag): string {
 }
 
 export type Modus = "temp" | "wind" | "radar";
+export type Anzahl = 7 | 10;
+
+// Umschalter 7/10 Tage; Auswahl je Browser gemerkt (nur Komfort)
+function useAnzahl(): [Anzahl, (a: Anzahl) => void] {
+  const [anzahl, setAnzahl] = useState<Anzahl>(7);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("wetter7-tage") === "10") setAnzahl(10);
+    } catch {
+      /* ohne Speicher: 7 Tage */
+    }
+  }, []);
+  return [
+    anzahl,
+    (a) => {
+      setAnzahl(a);
+      try {
+        localStorage.setItem("wetter7-tage", String(a));
+      } catch {
+        /* egal */
+      }
+    },
+  ];
+}
 
 // Umschalter Temperatur/Wind; Auswahl je Browser gemerkt (nur Komfort)
 function useModus(): [Modus, (m: Modus) => void] {
@@ -145,18 +194,35 @@ function useModus(): [Modus, (m: Modus) => void] {
   ];
 }
 
-function Kopf({ ort, modus, onModus, kurz }: { ort: string | null; modus?: Modus; onModus?: (m: Modus) => void; kurz?: boolean }) {
+function Kopf({ ort, modus, onModus, kurz, anzahl, onAnzahl }: { ort: string | null; modus?: Modus; onModus?: (m: Modus) => void; kurz?: boolean; anzahl?: Anzahl; onAnzahl?: (a: Anzahl) => void }) {
   return (
     <div className="flex items-center gap-2">
       <span className="rounded-lg bg-sky-50 p-2 text-sky-700">
         {modus === "wind" ? <Wind className="h-4 w-4" /> : modus === "radar" ? <Radar className="h-4 w-4" /> : <CloudSun className="h-4 w-4" />}
       </span>
       <h2 className="whitespace-nowrap font-semibold text-neutral-900" title={ort ?? undefined}>
-        {modus === "radar" ? "Regenradar" : "7-Tage-Wetter"}
+        {modus === "radar" ? "Regenradar" : kurz ? `${anzahl ?? 7} Tage` : `${anzahl ?? 7}-Tage-Wetter`}
       </h2>
       {ort && !kurz && modus !== "radar" && <span className="hidden truncate text-xs text-neutral-500 sm:inline">{ort}</span>}
+      {onAnzahl && modus !== "radar" && (
+        <div role="radiogroup" aria-label="Zeitraum" className="ml-auto inline-flex shrink-0 overflow-hidden rounded-lg border border-linie text-xs">
+          {([7, 10] as const).map((a) => (
+            <button
+              key={a}
+              type="button"
+              role="radio"
+              aria-checked={anzahl === a}
+              onClick={() => onAnzahl(a)}
+              title={a === 10 ? "10 Tage (Tag 8–10 nur Tendenz)" : "7 Tage"}
+              className={`px-1.5 py-1 font-medium tabular-nums ${anzahl === a ? "bg-sky-600 text-white" : "text-neutral-600 hover:bg-sky-50"}`}
+            >
+              {a}
+            </button>
+          ))}
+        </div>
+      )}
       {onModus && (
-        <div role="radiogroup" aria-label="Ansicht" className="ml-auto inline-flex shrink-0 overflow-hidden rounded-lg border border-linie text-xs">
+        <div role="radiogroup" aria-label="Ansicht" className={`${onAnzahl && modus !== "radar" ? "" : "ml-auto"} inline-flex shrink-0 overflow-hidden rounded-lg border border-linie text-xs`}>
           {(
             [
               ["temp", "Wetter", Thermometer],
@@ -207,6 +273,8 @@ function Rahmen({
   modus,
   onModus,
   kurz,
+  anzahl,
+  onAnzahl,
 }: {
   children: React.ReactNode;
   ort: string | null;
@@ -216,10 +284,12 @@ function Rahmen({
   modus?: Modus;
   onModus?: (m: Modus) => void;
   kurz?: boolean;
+  anzahl?: Anzahl;
+  onAnzahl?: (a: Anzahl) => void;
 }) {
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-linie bg-white p-5 shadow-card">
-      <Kopf ort={ort} modus={modus} onModus={onModus} kurz={kurz} />
+      <Kopf ort={ort} modus={modus} onModus={onModus} kurz={kurz} anzahl={anzahl} onAnzahl={onAnzahl} />
       {fehler ? (
         <p className="mt-2 text-sm text-beere-700" title={fehler}>
           Konnte nicht geladen werden.
@@ -247,17 +317,19 @@ const kmhZahl = (ms: number | null | undefined) => (ms == null ? null : Math.rou
 // Spanne der ganzen Woche (wie iOS/Android-Wetter).
 export function WetterWocheListe({ tage, heute, ort, laedt, fehler, felder = [], referenz = null }: Props) {
   const [modus, setModus] = useModus();
-  const woche = wocheTage(tage, heute);
+  const [anzahl, setAnzahl] = useAnzahl();
+  const woche = wocheTage(tage, heute, anzahl);
+  const schalter = { modus, onModus: setModus, anzahl, onAnzahl: setAnzahl };
   if (modus === "radar")
     return (
-      <Rahmen ort={ort} leer={false} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus} kurz>
+      <Rahmen ort={ort} leer={false} laedt={laedt} fehler={fehler} {...schalter} kurz>
         <RadarMini felder={felder} referenz={referenz} />
       </Rahmen>
     );
   if (modus === "wind")
     return (
-      <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus} kurz>
-        <WindListe woche={woche} heute={heute} />
+      <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} {...schalter} kurz>
+        <WindListe woche={woche} heute={heute} eng={woche.length > TENDENZ_AB} />
       </Rahmen>
     );
   const mins = woche.map((t) => t.tmin).filter((x): x is number => x !== null);
@@ -266,13 +338,15 @@ export function WetterWocheListe({ tage, heute, ort, laedt, fehler, felder = [],
   const hi = maxs.length ? Math.max(...maxs) : 1;
   const span = Math.max(1, hi - lo);
   return (
-    <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus} kurz>
+    <Rahmen ort={ort} leer={woche.length === 0} laedt={laedt} fehler={fehler} {...schalter} kurz>
       <ul className="mt-1 flex min-h-0 flex-1 flex-col justify-between divide-y divide-linie text-sm">
-        {woche.map((t) => {
+        {woche.map((t, i) => {
           const von = t.tmin === null ? 0 : ((t.tmin - lo) / span) * 100;
           const bis = t.tmax === null ? 100 : ((t.tmax - lo) / span) * 100;
+          const tendenz = i >= TENDENZ_AB;
           return (
-            <li key={t.datum} className="py-px" title={tooltip(t)}>
+            <li key={t.datum} className={`py-px ${tendenz ? "bg-neutral-50 text-neutral-500 [&_svg]:opacity-60" : ""}`} title={tendenz ? `${tooltip(t)}\n\n${TENDENZ_TEXT}` : tooltip(t)}>
+              {i === TENDENZ_AB && <TendenzMarke />}
               <div className="flex items-center gap-2 leading-5">
               <span className={`w-11 shrink-0 ${t.datum === heute ? "font-semibold" : "font-medium"}`}>{tagName(t.datum, heute)}</span>
               <WetterSymbol tag={t} className="h-4 w-4" />
@@ -280,14 +354,14 @@ export function WetterWocheListe({ tage, heute, ort, laedt, fehler, felder = [],
               <span className="w-8 shrink-0 text-right tabular-nums text-neutral-500">{grad(t.tmin)}</span>
               <span className="relative h-1.5 min-w-[40px] flex-1 rounded-full bg-neutral-100">
                 <span
-                  className="absolute inset-y-0 rounded-full bg-gradient-to-r from-sky-400 to-amber-400"
+                  className={`absolute inset-y-0 rounded-full bg-gradient-to-r from-sky-400 to-amber-400 ${tendenz ? "opacity-50" : ""}`}
                   style={{ left: `${von}%`, width: `${Math.max(4, bis - von)}%` }}
                 />
               </span>
               <span className="w-8 shrink-0 text-right font-medium tabular-nums">{grad(t.tmax)}</span>
               </div>
-              <div className="flex items-center gap-2.5 overflow-hidden pl-[4.5rem] text-[11px] leading-[14px] tabular-nums text-neutral-500">
-                <span className="flex items-center gap-0.5"><Sun className="h-3 w-3 text-amber-500" />{fmtSonne(t.sonne_h)}</span>
+              <div className={`${woche.length > TENDENZ_AB ? "hidden" : "flex"} items-center gap-2.5 overflow-hidden pl-[4.5rem] text-[11px] leading-[14px] tabular-nums text-neutral-500`}>
+                <span className="flex items-center gap-0.5 whitespace-nowrap"><Sun className="h-3 w-3 text-amber-500" />{fmtSonne(t.sonne_h)}</span>
                 <span className={`flex items-center gap-0.5 whitespace-nowrap ${BOEEN_FARBE[boeenStufe(t.boeen_max)]}`}><Wind className="h-3 w-3 text-neutral-400" />{fmtWindVoll(t)}</span>
                 <span className="flex items-center gap-0.5 whitespace-nowrap"><Droplets className="h-3 w-3 text-indigo-500" />Td {grad(t.td_min)}</span>
               </div>
@@ -308,28 +382,32 @@ type GrafikProps = Props & { stunden?: WetterStunde[]; lat?: number | null; lng?
 export function WetterWocheGrafik({ tage, stunden = [], lat = null, lng = null, heute, ort, laedt, fehler, felder = [], referenz = null }: GrafikProps) {
   const [offen, setOffen] = useState<string | null>(null);
   const [modus, setModus] = useModus();
-  const woche = wocheTage(tage, heute);
+  const [anzahl, setAnzahl] = useAnzahl();
+  const woche = wocheTage(tage, heute, anzahl);
   const n = woche.length;
+  const schalter = { modus, onModus: setModus, anzahl, onAnzahl: setAnzahl };
   if (modus === "radar")
     return (
-      <Rahmen ort={ort} leer={false} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
+      <Rahmen ort={ort} leer={false} laedt={laedt} fehler={fehler} {...schalter}>
         <RadarMini felder={felder} referenz={referenz} />
       </Rahmen>
     );
   const tagStunden = offen ? stundenVonTag(stunden, offen) : [];
   const offenerTag = woche.find((t) => t.datum === offen);
   return (
-    <Rahmen ort={ort} leer={n === 0} laedt={laedt} fehler={fehler} modus={modus} onModus={setModus}>
-      <div className="mt-3 flex min-h-0 flex-1 flex-col pl-4">
-        <div className="grid" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
-          {woche.map((t) => (
+    <Rahmen ort={ort} leer={n === 0} laedt={laedt} fehler={fehler} {...schalter}>
+      {/* 10 Spalten passen am Handy nicht: dann seitlich wischen statt quetschen */}
+      <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-x-auto">
+      <div className="flex min-h-0 flex-1 flex-col pl-4" style={{ minWidth: n > TENDENZ_AB ? n * 50 + 16 : undefined }}>
+        <div className="relative grid" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
+          {woche.map((t, i) => (
             <button
               type="button"
               key={t.datum}
               onClick={() => setOffen(offen === t.datum ? null : t.datum)}
               aria-expanded={offen === t.datum}
-              className={`flex flex-col items-center gap-1 rounded-lg py-0.5 text-center transition hover:bg-sky-50 ${offen === t.datum ? "bg-sky-50 ring-1 ring-sky-200" : ""}`}
-              title={`${tooltip(t)}\n\nKlicken: Stunden anzeigen`}
+              className={`flex flex-col items-center gap-1 rounded-lg py-0.5 text-center transition hover:bg-sky-50 ${offen === t.datum ? "bg-sky-50 ring-1 ring-sky-200" : istTendenz(i) ? "text-neutral-500 [&_svg]:opacity-60" : ""}`}
+              title={`${tooltip(t)}${istTendenz(i) ? `\n\n${TENDENZ_TEXT}` : ""}\n\nKlicken: Stunden anzeigen`}
             >
               <span className="whitespace-nowrap text-sm">
                 <span className={t.datum === heute ? "font-semibold" : "font-medium"}>{tagName(t.datum, heute)}</span>{" "}
@@ -350,6 +428,7 @@ export function WetterWocheGrafik({ tage, stunden = [], lat = null, lng = null, 
         ) : (
           <WochenKurve woche={woche} />
         )}
+      </div>
       </div>
     </Rahmen>
   );
@@ -408,13 +487,14 @@ function WochenKurve({ woche }: { woche: WetterTag[] }) {
   return (
     <>
       <div className="relative mt-1 min-h-[76px] flex-1" aria-label="Temperaturverlauf: Höchst-, Tiefstwert und Taupunkt je Tag" role="img">
+        <TendenzBand n={n} />
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
           {hatTd && <polyline points={linie("td_min")} fill="none" stroke={FARBE_TD} strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />}
           <polyline points={linie("tmax")} fill="none" stroke={FARBE_MAX} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
           <polyline points={linie("tmin")} fill="none" stroke={FARBE_MIN} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
         </svg>
         {woche.map((t, i) => (
-          <div key={t.datum}>
+          <div key={t.datum} className={blass(i)}>
             {t.tmax !== null && (
               <>
                 <span className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500 ring-2 ring-white" style={{ left: `${x(i)}%`, top: `${y(t.tmax)}%` }} />
@@ -436,8 +516,8 @@ function WochenKurve({ woche }: { woche: WetterTag[] }) {
       </div>
 
       <div className="mt-1 grid border-t border-linie pt-0.5" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
-        {woche.map((t) => (
-          <div key={t.datum} className="flex flex-col items-center" title={tooltip(t)}>
+        {woche.map((t, i) => (
+          <div key={t.datum} className={`flex flex-col items-center ${blass(i)}`} title={tooltip(t)}>
             <div className="flex h-4 w-full items-end justify-center">
               {t.regen >= 0.1 && <span className="w-3 rounded-t bg-sky-400" style={{ height: `${Math.max(12, (t.regen / regenMax) * 100)}%` }} />}
             </div>
@@ -448,20 +528,20 @@ function WochenKurve({ woche }: { woche: WetterTag[] }) {
           </div>
         ))}
       </div>
-      <WertZeile Icon={Sun} farbe="text-amber-500" titel="Sonnenstunden" werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: `${sonneKurz(t.sonne_h)} h` }))} />
+      <WertZeile Icon={Sun} farbe="text-amber-500" titel="Sonnenstunden" werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: `${sonneKurz(t.sonne_h)} h`, klasse: blass(i) }))} />
       <WertZeile
         Icon={Wind}
         farbe="text-neutral-400"
         titel="Wind: vorherrschende Richtung und höchstes Stundenmittel in km/h"
-        werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: `${himmelsrichtung(t.wind_richtung)} ${windKurz(t.wind_max)}`.trim() }))}
+        werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: `${himmelsrichtung(t.wind_richtung)} ${windKurz(t.wind_max)}`.trim(), klasse: blass(i) }))}
       />
       <WertZeile
         Icon={WindArrowDown}
         farbe="text-neutral-500"
         titel="Böen: stärkste Böe in km/h"
-        werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: windKurz(t.boeen_max), klasse: BOEEN_FARBE[boeenStufe(t.boeen_max)] }))}
+        werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: windKurz(t.boeen_max), klasse: `${BOEEN_FARBE[boeenStufe(t.boeen_max)]} ${blass(i)}` }))}
       />
-      <WertZeile Icon={Droplets} farbe="text-indigo-500" titel="Taupunkt, Tiefstwert" werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: grad(t.td_min) }))} />
+      <WertZeile Icon={Droplets} farbe="text-indigo-500" titel="Taupunkt, Tiefstwert" werte={woche.map((t, i) => ({ key: t.datum, x: x(i), text: grad(t.td_min), klasse: blass(i) }))} />
       <Legende td={hatTd}>
         <span className="flex items-center gap-1">
           <span className="inline-block h-0.5 w-3 bg-amber-500" /> Höchstwert
@@ -473,6 +553,11 @@ function WochenKurve({ woche }: { woche: WetterTag[] }) {
         <span className="flex items-center gap-1"><Sun className="h-3 w-3 text-amber-500" />Sonne h</span>
         <span className="flex items-center gap-1"><Wind className="h-3 w-3 text-neutral-400" />Wind km/h</span>
         <span className="flex items-center gap-1"><WindArrowDown className="h-3 w-3 text-neutral-500" />Böen km/h</span>
+        {n > TENDENZ_AB && (
+          <span className="flex items-center gap-1" title={TENDENZ_TEXT}>
+            <span className="inline-block h-2.5 w-3 rounded-sm bg-neutral-200" /> Tendenz
+          </span>
+        )}
         <span className="hidden items-center gap-1 sm:flex">· Tag anklicken: Stunden</span>
       </Legende>
     </>
@@ -660,6 +745,7 @@ function WochenWind({ woche }: { woche: WetterTag[] }) {
   return (
     <>
       <div className="relative mt-1 min-h-[90px] flex-1" role="img" aria-label="Wind und Böen je Tag">
+        <TendenzBand n={n} />
         <Schwellen y={y} max={max} />
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
           <polyline points={linie("boeen_max")} fill="none" stroke={FARBE_BOEE} strokeWidth={1.75} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
@@ -669,7 +755,7 @@ function WochenWind({ woche }: { woche: WetterTag[] }) {
           const b = kmhZahl(t.boeen_max);
           const w = kmhZahl(t.wind_max);
           return (
-            <div key={t.datum}>
+            <div key={t.datum} className={blass(i)}>
               {b !== null && (
                 <span
                   className={`absolute -translate-x-1/2 -translate-y-[130%] text-sm tabular-nums ${BOEEN_FARBE[boeenStufe(t.boeen_max)] || "font-semibold text-neutral-900"}`}
@@ -691,14 +777,20 @@ function WochenWind({ woche }: { woche: WetterTag[] }) {
         })}
       </div>
       <div className="mt-1 grid border-t border-linie pt-1" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
-        {woche.map((t) => (
-          <div key={t.datum} className="flex items-center justify-center gap-1 text-xs font-medium text-neutral-700" title={`Vorherrschend aus ${himmelsrichtung(t.wind_richtung) || "–"}`}>
+        {woche.map((t, i) => (
+          <div key={t.datum} className={`flex items-center justify-center gap-1 text-xs font-medium text-neutral-700 ${blass(i)}`} title={`Vorherrschend aus ${himmelsrichtung(t.wind_richtung) || "–"}`}>
             <WindPfeil grad={t.wind_richtung} />
             {himmelsrichtung(t.wind_richtung) || "–"}
           </div>
         ))}
       </div>
-      <WindLegende />
+      <WindLegende>
+        {n > TENDENZ_AB && (
+          <span className="flex items-center gap-1" title={TENDENZ_TEXT}>
+            <span className="inline-block h-2.5 w-3 rounded-sm bg-neutral-200" /> Tendenz
+          </span>
+        )}
+      </WindLegende>
     </>
   );
 }
@@ -773,16 +865,19 @@ function StundenWind({ stunden, titel, onZu }: { stunden: WetterStunde[]; titel:
 
 // Mittlere Kachel, Wind: Richtung, Mittel bis Böe als Balken (0 bis stärkste
 // Böe der Woche), Böe farbig ab 50/75 km/h.
-function WindListe({ woche, heute }: { woche: WetterTag[]; heute: string }) {
+function WindListe({ woche, heute, eng }: { woche: WetterTag[]; heute: string; eng?: boolean }) {
   const max = Math.max(30, ...woche.map((t) => kmhZahl(t.boeen_max) ?? kmhZahl(t.wind_max) ?? 0));
   return (
     <>
       <ul className="mt-1 flex min-h-0 flex-1 flex-col justify-between divide-y divide-linie text-sm">
-        {woche.map((t) => {
+        {woche.map((t, i) => {
           const w = kmhZahl(t.wind_max);
           const b = kmhZahl(t.boeen_max);
+          const tendenz = istTendenz(i);
           return (
-            <li key={t.datum} className="flex items-center gap-2 py-1" title={tooltip(t)}>
+            <li key={t.datum} className={`${eng ? "py-px" : "py-1"} ${tendenz ? "bg-neutral-50 text-neutral-500" : ""}`} title={tendenz ? `${tooltip(t)}\n\n${TENDENZ_TEXT}` : tooltip(t)}>
+              {i === TENDENZ_AB && <TendenzMarke />}
+              <div className={`flex items-center gap-2 ${tendenz ? "opacity-60" : ""}`}>
               <span className={`w-11 shrink-0 ${t.datum === heute ? "font-semibold" : "font-medium"}`}>{tagName(t.datum, heute)}</span>
               <WindPfeil grad={t.wind_richtung} className="h-4 w-4" />
               <span className="w-7 shrink-0 text-xs font-medium text-neutral-600">{himmelsrichtung(t.wind_richtung)}</span>
@@ -795,11 +890,12 @@ function WindListe({ woche, heute }: { woche: WetterTag[]; heute: string }) {
                 )}
               </span>
               <span className={`w-8 shrink-0 text-right tabular-nums ${BOEEN_FARBE[boeenStufe(t.boeen_max)] || "font-medium"}`}>{b ?? "–"}</span>
+              </div>
             </li>
           );
         })}
       </ul>
-      <p className="mt-1 text-[11px] text-neutral-500">
+      <p className={`mt-1 text-[11px] text-neutral-500 ${eng ? "truncate" : ""}`}>
         km/h: stärkste Stunde (blau) bis Böe (orange); <span className="font-medium text-emerald-700">┆ 10 km/h</span> = Folie / Pflanzenschutz; gelb ab 50, rot ab 75
       </p>
     </>

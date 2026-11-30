@@ -31,6 +31,7 @@ export default class KachelSchutz extends Component<{ titel: string; children: R
             onClick={() => {
               try {
                 localStorage.removeItem("wetter7-modus");
+                localStorage.removeItem("wetter7-tage");
               } catch {
                 /* egal */
               }

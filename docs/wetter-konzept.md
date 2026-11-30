@@ -52,6 +52,10 @@ Temperatursturz bzw. Wärmeschub (Tageshöchstwert ±7 K zum Vortag), Starkregen
 - Recht `wetter` (lesen: alle Rollen; schreiben = Schwellen/Blüte: Admin,
   Geschäftsführer, Erntewirtschaft).
 - Seite `/wetter`, Startseiten-Kachel „Wetter“, roter Hinweis bei kritischem Frost.
+- Startseiten-Kachel „7-Tage-Wetter“ (`components/WetterWoche.tsx`), Umschalter Wetter/Wind/Radar
+  und 7/10 Tage (2026-11-30). MOSMIX reicht 240 h, also höchstens 10 volle Tage;
+  der angeschnittene letzte Tag (< 18 Stunden) fällt weg. Tag 8–10 grau als „Tendenz“.
+  14 Tage bräuchten eine zweite Quelle (ECMWF-Ensemble oder Bezahldienst), bewusst nicht.
 
 ## Ausbau 2026-11-28: Regenradar und amtliche Warnungen (live, ohne Datenbank)
 
@@ -71,7 +75,7 @@ Die Feldpunkte (`feld_wetter.lat/lng`) gehen dabei als Abfragepunkt an den DWD.
   aus der eigenen Feldregel) und Regen in den nächsten 2 h; roter Hinweis oben bei
   Unwetter (Stufe 3+). Lädt getrennt, die Startseite wartet nicht auf den DWD.
 
-## Stufe 2 (später)
+## Stufe 2 (später, zurückgestellt bis nach der Saison 2027)
 
 Eigene Sensoren (Temperatur 5 cm + Feuchte) an den tiefsten Erdbeer-/Grünspargelfeldern;
 die App lernt je Feld den Versatz zwischen Vorhersage und Messung.
