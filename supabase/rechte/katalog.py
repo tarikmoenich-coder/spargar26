@@ -21,6 +21,7 @@ KATALOG = [
     ("personal.dokumente", "Personal", "Dokumente", "Hochgeladene Ausweise, Urkunden, Verträge", True, False),
     ("personal.verwaltung", "Personal", "Personalnummern, Import, Zusammenführen", "Nummern vergeben, Listen einlesen, Dubletten zusammenlegen", False, False),
     ("personal.handys", "Personal", "Firmenhandys", "", False, False),
+    ("personal.leistung", "Personal", "Leistungshistorie", "Leistung je Saison (Spargel, Erdbeeren, Zuckermais), Aufenthaltsdauer, Null-Stunden-Tage", True, True),
     ("unterkunft.immobilien", "Unterkunft", "Immobilien & Stammdaten", "Gebäude, Wohnungen, Zimmer, Grundrisse, Checklisten, Kontrollintervalle", False, False),
     ("unterkunft.zuweisen", "Unterkunft", "Zimmer zuweisen", "Personen auf Zimmer verteilen, Einzüge planen", False, False),
     ("unterkunft.belegung", "Unterkunft", "Belegung", "Belegungsplan, Einzug, Auszüge, Übergabe/Abnahme", False, False),
@@ -69,7 +70,7 @@ START_ROLLEN = [
     ("hr", "Personal (HR)", "", {
         "personal.planung": "S", "personal.stamm": "S", "personal.persoenlich": "S", "personal.bank": "S",
         "personal.sv": "S", "personal.lohnsteuer": "S", "personal.dokumente": "S", "personal.verwaltung": "S",
-        "personal.handys": "S",
+        "personal.handys": "S", "personal.leistung": "L",
         "unterkunft.immobilien": "S", "unterkunft.zuweisen": "S", "unterkunft.belegung": "S", "unterkunft.kontrollen": "S",
         "unterkunft.maengel": "S", "unterkunft.planung": "S", "unterkunft.kosten": "S",
         "erfassung.stunden": "S", "erfassung.kleidung": "S", "erfassung.lager": "S",

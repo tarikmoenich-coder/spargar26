@@ -24,6 +24,8 @@ import {
 } from "@/lib/types";
 
 import { darf } from "@/lib/rollen";
+import { leistungLaden, type LeistungSaison } from "@/lib/leistung";
+import { LeistungTabelle } from "@/components/LeistungHistorie";
 interface Arbeitsgruppe {
   gruppe_nr: string;
   bezeichnung: string | null;
@@ -164,6 +166,22 @@ function StammkarteInner() {
   const id = params.get("id");
   const { profile, loading: profilLaedt } = useProfile();
   const canView = darf(profile, "personal.persoenlich:L");
+  // Leistungshistorie (2026-11-30): nur HR/Geschäftsführung, nicht im Druck
+  const darfLeistung = darf(profile, "personal.leistung:L");
+  const [leistung, setLeistung] = useState<LeistungSaison[] | null>(null);
+  const [leistungFehler, setLeistungFehler] = useState<string | null>(null);
+  useEffect(() => {
+    if (!darfLeistung || !id) return;
+    let aktuell = true;
+    leistungLaden([id]).then(({ daten, fehler }) => {
+      if (!aktuell) return;
+      setLeistung(daten[id] ?? []);
+      setLeistungFehler(fehler);
+    });
+    return () => {
+      aktuell = false;
+    };
+  }, [darfLeistung, id]);
 
   const [emp, setEmp] = useState<Employee | null>(null);
   const [gruppen, setGruppen] = useState<Arbeitsgruppe[]>([]);
@@ -609,6 +627,20 @@ function StammkarteInner() {
           </>
         )}
       </section>
+
+      {darfLeistung && (
+        <section className="print:hidden">
+          <h2 className="mb-2 flex items-baseline gap-2 border-b border-emerald-700/40 pb-1 text-[10.5pt] font-semibold uppercase tracking-wide text-emerald-800">
+            <span className="text-neutral-400">05</span> Leistungshistorie
+            <span className="ml-auto text-[8.5pt] font-normal normal-case tracking-normal text-neutral-500">nur HR/Geschäftsführung · wird nicht gedruckt</span>
+          </h2>
+          {leistung === null && !leistungFehler ? (
+            <p className="text-[10.5pt] text-neutral-400">Lädt …</p>
+          ) : (
+            <LeistungTabelle saisons={leistung ?? []} fehler={leistungFehler} />
+          )}
+        </section>
+      )}
     </div>
   );
 }
