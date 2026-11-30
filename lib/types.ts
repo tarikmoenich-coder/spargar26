@@ -1574,8 +1574,7 @@ export interface ErdbeerenRohdatenEintrag {
   datum: string;
   steigen: number;
   stunden: number;
-  // Abfall/nicht vermarktungsfähige Ware - informativ, zählt nicht zur
-  // Prämie.
+  // Sut - zählt seit 2026-11-30 zur Prämie mit (wie in der Excel).
   sut: number;
   erfasst_von: string | null;
   erfasst_am: string;
@@ -1586,6 +1585,8 @@ export interface ErdbeerenRohdatenEintrag {
   // bleiben, die Tagesprämie fällt auf 0. Grund ist Pflicht, erscheint in
   // der Suche.
   praemie_storniert: boolean;
+  // false = aus der Excel übernommen (Saison 2026), nicht im Lohn
+  lohnwirksam?: boolean;
   storno_grund: string | null;
   storno_am: string | null;
   storno_von: string | null;
@@ -1611,6 +1612,10 @@ export interface ErdbeerenPraemieTag {
   praemie_storniert: boolean;
   storno_grund: string | null;
   storno_am: string | null;
+  // false = Saison 2026 aus der Excel übernommen, dort abgerechnet: praemie
+  // ist 0 (nicht im Lohn), praemie_berechnet die rechnerische Prämie.
+  lohnwirksam: boolean;
+  praemie_berechnet: number;
 }
 
 // Aus der Sicht erdbeeren_statistik_tag - Tagesstatistik je Parzelle

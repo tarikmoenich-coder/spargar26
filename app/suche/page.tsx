@@ -64,11 +64,18 @@ function zuckermaisPraemieOhneStorno(z: ZuckermaisPraemieTag) {
   return Math.max((kolben - norm) * Number(z.satz_pro_kolben ?? 0), 0);
 }
 
-// Dasselbe für Erdbeeren - Formel wie erdbeeren_praemie_tag ("Sut" zählt
-// nicht zur Prämie).
+// Dasselbe für Erdbeeren - Formel wie erdbeeren_praemie_tag (Steigen + Sut
+// gegen die Norm, seit 2026-11-30).
 function erdbeerenPraemieOhneStorno(e: ErdbeerenPraemieTag) {
   const norm = Number(e.stunden) * Number(e.norm_steigen_pro_stunde ?? 0);
-  return Math.max((Number(e.steigen) - norm) * Number(e.bonus_pro_steige ?? 0), 0);
+  return Math.max((Number(e.steigen) + Number(e.sut) - norm) * Number(e.bonus_pro_steige ?? 0), 0);
+}
+
+// Angezeigte Erdbeerprämie: aus der Excel übernommene Tage (Saison 2026,
+// nicht lohnwirksam) zeigen die rechnerische Prämie - abgerechnet wurde sie
+// über die Excel.
+function erdbeerenPraemie(e: ErdbeerenPraemieTag) {
+  return Number((e.lohnwirksam === false ? e.praemie_berechnet : e.praemie) ?? 0);
 }
 
 const WOCHENTAGE = [
@@ -382,7 +389,7 @@ export default function SuchePage() {
     0
   );
   const erdbeerenGesamt = erdbeeren.reduce(
-    (s, e) => s + Number(e.praemie ?? 0),
+    (s, e) => s + erdbeerenPraemie(e),
     0
   );
 
@@ -401,7 +408,7 @@ export default function SuchePage() {
     (z) => Number(z.praemie ?? 0) > 0 || z.praemie_storniert
   );
   const erdbeerenDruck = erdbeeren.filter(
-    (e) => Number(e.praemie ?? 0) > 0 || e.praemie_storniert
+    (e) => erdbeerenPraemie(e) > 0 || e.praemie_storniert
   );
 
   // Wochenraster für den Ausdruck (Nutzer-Vorgabe 2026-08-21): eine Zeile
@@ -909,7 +916,7 @@ export default function SuchePage() {
                                   {formatMenge(0, 2)}
                                 </>
                               ) : (
-                                formatMenge(Number(e.praemie), 2)
+                                formatMenge(erdbeerenPraemie(e), 2)
                               )}
                             </td>
                             <td className="text-sm">
@@ -1141,7 +1148,7 @@ export default function SuchePage() {
                       <td>{e.steigen}</td>
                       <td>{e.stunden}</td>
                       <td>{e.sut}</td>
-                      <td>{formatMenge(Number(e.praemie), 2)}</td>
+                      <td>{formatMenge(erdbeerenPraemie(e), 2)}</td>
                       <td>
                         {e.praemie_storniert
                           ? `storniert${
