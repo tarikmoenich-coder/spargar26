@@ -434,9 +434,14 @@ export default function Nav() {
           <div className="hidden shrink-0 items-center gap-3 text-sm text-neutral-600 lg:flex">
             {profile && (
               <>
-                <span>
+                {/* Nur die erste Rolle, Rest als "+X weitere" (sonst schiebt eine
+                    lange Rollenliste die ganze Leiste zu); alle im Tooltip */}
+                <span className="flex min-w-0 items-center gap-1 whitespace-nowrap" title={rollenVon(profile).map(rolleBez).join(", ")}>
                   {profile.full_name} ·{" "}
-                  <span className="italic">{rollenVon(profile).map(rolleBez).join(", ")}</span>
+                  <span className="max-w-[10rem] truncate pr-0.5 italic">{rollenVon(profile).map(rolleBez)[0]}</span>
+                  {rollenVon(profile).length > 1 && (
+                    <span className="badge badge-neutral shrink-0 cursor-help">{t("nav.weitererollen", { n: rollenVon(profile).length - 1 })}</span>
+                  )}
                 </span>
                 {bereichWahl}
                 {sprachWahl}
