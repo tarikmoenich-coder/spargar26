@@ -139,7 +139,7 @@ export function LeistungTabelle({ saisons, fehler }: { saisons: LeistungSaison[]
         </table>
       </div>
       <p className="mt-1 text-[9pt] text-neutral-500">
-        Leistung = Menge je Stunde im Vergleich zum Schnitt aller am selben Tag (Spargel/Erdbeeren: auf demselben Feld). Grün ab {LEISTUNG.gruen} %, rot unter {LEISTUNG.rot} %, bewertet ab {LEISTUNG.minTage} Tagen. Aufenthalt rot unter {LEISTUNG.aufenthaltMin} Tagen; 0-Std.-Tage zählen nur, wenn die Mehrheit gearbeitet hat (gelb ab {LEISTUNG.nullGelb} %, rot ab {LEISTUNG.nullRot} %). Nur Hinweis – entschieden wird von Hand.
+        Leistung = Menge je Stunde im Vergleich zum Schnitt aller am selben Tag (Spargel/Erdbeeren: auf demselben Feld; Erdbeeren wie die Prämie mit Sut). Grün ab {LEISTUNG.gruen} %, rot unter {LEISTUNG.rot} %, bewertet ab {LEISTUNG.minTage} Tagen. Aufenthalt rot unter {LEISTUNG.aufenthaltMin} Tagen; 0-Std.-Tage zählen nur, wenn die Mehrheit gearbeitet hat (gelb ab {LEISTUNG.nullGelb} %, rot ab {LEISTUNG.nullRot} %). Nur Hinweis – entschieden wird von Hand.
       </p>
     </>
   );

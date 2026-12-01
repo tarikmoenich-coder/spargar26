@@ -90,7 +90,7 @@ function kultur(
 export function signaleSaison(s: LeistungSaison, heute: string): Signal[] {
   const out: Signal[] = [];
   const sp = kultur("spargel", "Spargel", zahl(s.spargel_leistung), zahl(s.spargel_tage), `${formatMenge(zahl(s.spargel_kg), 0)} kg`, LEISTUNG.minTage);
-  const eb = kultur("erdbeeren", "Erdbeeren", zahl(s.erdbeeren_leistung), zahl(s.erdbeeren_tage), `${formatMenge(zahl(s.erdbeeren_steigen), 0)} Steigen`, LEISTUNG.minTage);
+  const eb = kultur("erdbeeren", "Erdbeeren", zahl(s.erdbeeren_leistung), zahl(s.erdbeeren_tage), `${formatMenge(zahl(s.erdbeeren_steigen), 0)} Steigen (Leistung mit Sut)`, LEISTUNG.minTage);
   const zm = kultur("zuckermais", "Zuckermais", zahl(s.zuckermais_leistung), zahl(s.zuckermais_tage), `${formatMenge(zahl(s.zuckermais_kisten), 0)} Kisten`, LEISTUNG.minTageMais);
   for (const x of [sp, eb, zm]) if (x) out.push(x);
 
