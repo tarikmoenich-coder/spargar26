@@ -139,7 +139,23 @@ export default function PraemienErdbeerenPage() {
           .limit(1)
           .maybeSingle(),
       ]);
-    setEmployees((emp as Employee[]) ?? []);
+    // Personen mit Einträgen an diesem Tag immer zeigen - auch wenn sie
+    // inzwischen inaktiv oder nicht mehr für Erdbeeren freigegeben sind
+    // (z. B. Excel-Import 2026, Saisonkräfte längst abgereist).
+    const liste = (emp as Employee[]) ?? [];
+    const bekannt = new Set(liste.map((e) => e.id));
+    const fehlen = Array.from(
+      new Set(((eintr as ErdbeerenRohdatenEintrag[]) ?? []).map((e) => e.employee_id).filter((id) => !bekannt.has(id)))
+    );
+    if (fehlen.length) {
+      const { data: weitere } = await supabase
+        .from("employees")
+        .select("id, personal_nr, gruppe_nr, name, vorname, aktiv")
+        .in("id", fehlen);
+      liste.push(...((weitere as Employee[]) ?? []));
+      liste.sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "de"));
+    }
+    setEmployees(liste);
     setGruppen((gr as Arbeitsgruppe[]) ?? []);
     const map: Record<string, ErdbeerenRohdatenEintrag> = {};
     ((eintr as ErdbeerenRohdatenEintrag[]) ?? []).forEach((e) => {
