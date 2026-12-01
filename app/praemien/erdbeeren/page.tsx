@@ -6,8 +6,8 @@
 // gepflückt, mit sehr unterschiedlichen Gegebenheiten (Sorte, Alter,
 // Boden) - Norm (Steigen/Std.) und Bonus (€/Steige über Norm) sind daher
 // JE FELD UND TAG eigenständig einstellbar, nicht global. Zusätzlich
-// wird "Sut" (Abfall/nicht vermarktungsfähige Ware) erfasst - zählt nicht
-// zur Prämie, dient nur der Ertrags-/Kostenstatistik. Die Saison-Summe
+// wird "Sut" erfasst - zählt seit 2026-11-30 zur Prämie mit (Steigen + Sut
+// gegen die Norm), wie in der bisherigen Excel. Die Saison-Summe
 // fließt automatisch (live) in die Lohnübersicht/Auszahlung ein, wie bei
 // Zuckermais.
 //
@@ -190,14 +190,15 @@ export default function PraemienErdbeerenPage() {
   }
 
   // Live-Vorschau der Prämie mit dem für "datum"+"feldId" aktuell gültigen
-  // Satz - exakt dieselbe Formel wie die Sicht erdbeeren_praemie_tag. "Sut"
-  // zählt bewusst nicht zur Prämie.
+  // Satz - exakt dieselbe Formel wie die Sicht erdbeeren_praemie_tag
+  // (Steigen + Sut gegen die Norm).
   function praemieVorschau(werte: Entwurf): number | null {
     if (!aktuellerSatz) return null;
     const steigen = Number(werte.steigen) || 0;
     const stunden = Number(werte.stunden) || 0;
+    const sut = Number(werte.sut) || 0;
     const norm = stunden * aktuellerSatz.norm_steigen_pro_stunde;
-    return Math.max((steigen - norm) * aktuellerSatz.bonus_pro_steige, 0);
+    return Math.max((steigen + sut - norm) * aktuellerSatz.bonus_pro_steige, 0);
   }
 
   // Speichert alle vom Nutzer bearbeiteten Zeilen (nur die tatsächlich
@@ -419,7 +420,7 @@ export default function PraemienErdbeerenPage() {
       if (!e || (!e.steigen && !e.stunden && !e.sut)) return null;
       const praemieBrutto = aktuellerSatz
         ? Math.max(
-            (e.steigen - e.stunden * aktuellerSatz.norm_steigen_pro_stunde) *
+            (Number(e.steigen) + Number(e.sut) - e.stunden * aktuellerSatz.norm_steigen_pro_stunde) *
               aktuellerSatz.bonus_pro_steige,
             0
           )
@@ -428,6 +429,10 @@ export default function PraemienErdbeerenPage() {
       return { emp, e, praemie, storniert: e.praemie_storniert };
     })
     .filter((z): z is NonNullable<typeof z> => z !== null);
+
+  // Aus der Excel übernommene Tage (Saison 2026, dort abgerechnet) nicht
+  // mehr bearbeiten - neue Zeilen wären sonst lohnwirksam.
+  const importTag = Object.values(eintraege).some((e) => e.lohnwirksam === false);
 
   if (!canEdit) {
     return (
@@ -450,7 +455,8 @@ export default function PraemienErdbeerenPage() {
           Pro Mitarbeiter, Feld und Tag Steigen, Stunden und Sut (Abfall/
           nicht vermarktungsfähige Ware) erfassen. Norm und Bonus gelten je
           Feld (nicht global wie bei Zuckermais) und fließen live in die
-          Lohnübersicht (Brutto-Spalte) ein. Sut zählt nicht zur Prämie.
+          Lohnübersicht (Brutto-Spalte) ein. Sut zählt zur Prämie mit
+          (Steigen + Sut gegen die Norm).
           Feld leeren/auf 0 setzen und „Alle speichern" klicken entfernt
           einen versehentlich eingetragenen Wert wieder komplett - das
           geht allerdings nicht mehr, sobald die Person für diese Saison
@@ -504,7 +510,7 @@ export default function PraemienErdbeerenPage() {
           <button
             type="button"
             className="btn"
-            disabled={speichernAlle}
+            disabled={speichernAlle || importTag}
             onClick={alleSpeichern}
           >
             Alle speichern
@@ -522,7 +528,7 @@ export default function PraemienErdbeerenPage() {
           <button
             type="button"
             className="btn-secondary"
-            disabled={stornoLaeuft || tagOffen.length === 0}
+            disabled={stornoLaeuft || importTag || tagOffen.length === 0}
             onClick={tagStornieren}
             title="Tagesprämie aller erfassten Personen dieses Feldes/Tages stornieren (mit Begründung)"
           >
@@ -533,7 +539,7 @@ export default function PraemienErdbeerenPage() {
             <button
               type="button"
               className="btn-secondary"
-              disabled={stornoLaeuft}
+              disabled={stornoLaeuft || importTag}
               onClick={() => stornoAufheben(tagStorniert.map((e) => e.id))}
               title="Storno für alle stornierten Zeilen dieses Feldes/Tages aufheben"
             >
@@ -541,6 +547,13 @@ export default function PraemienErdbeerenPage() {
             </button>
           )}
         </div>
+      )}
+
+      {importTag && (
+        <p className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 print:hidden">
+          Dieser Tag wurde aus der Excel übernommen (Saison 2026) und dort
+          abgerechnet – nur zur Ansicht, fließt nicht in den Lohn.
+        </p>
       )}
 
       {/* Sätze-Verwaltung für das aktuell gewählte Feld (nur admin). */}
@@ -654,7 +667,7 @@ export default function PraemienErdbeerenPage() {
                   <th>Gruppe</th>
                   <th>Steigen</th>
                   <th>Stunden</th>
-                  <th title="Abfall/nicht vermarktungsfähige Ware - zählt nicht zur Prämie">
+                  <th title="Sut - zählt zur Prämie mit (Steigen + Sut gegen die Norm)">
                     Sut
                   </th>
                   <th>Prämie €</th>
@@ -686,6 +699,7 @@ export default function PraemienErdbeerenPage() {
                           min={0}
                           step="0.01"
                           className="w-20"
+                          disabled={importTag}
                           value={werte.steigen}
                           onChange={(e) =>
                             feldAendern(emp.id, "steigen", e.target.value)
@@ -698,6 +712,7 @@ export default function PraemienErdbeerenPage() {
                           min={0}
                           step="0.25"
                           className="w-20"
+                          disabled={importTag}
                           value={werte.stunden}
                           onChange={(e) =>
                             feldAendern(emp.id, "stunden", e.target.value)
@@ -710,6 +725,7 @@ export default function PraemienErdbeerenPage() {
                           min={0}
                           step="0.01"
                           className="w-20"
+                          disabled={importTag}
                           value={werte.sut}
                           onChange={(e) =>
                             feldAendern(emp.id, "sut", e.target.value)
