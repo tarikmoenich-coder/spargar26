@@ -31,6 +31,7 @@ import type {
 } from "@/lib/types";
 
 import { darf } from "@/lib/rollen";
+import ErdbeerUebersicht from "@/components/ErdbeerUebersicht";
 import { heuteLokalIso } from "@/lib/datum";
 function heuteIso() {
   return heuteLokalIso();
@@ -46,7 +47,62 @@ interface Entwurf {
   sut: string;
 }
 
+type Ansicht = "personen" | "tag" | "erfassen";
+
+// Seite mit drei Reitern wie bei Spargel: "Je Person" (Saison-Übersicht),
+// "Tagesliste" (alle Felder eines Tages) und "Erfassen" (Tageserfassung je
+// Feld, bisherige Seite). Übersicht/Tagesliste lesen alle mit Prämien-,
+// Statistik- oder Lohn-Leserecht, Erfassen nur ernte.praemien:S.
 export default function PraemienErdbeerenPage() {
+  const { profile } = useProfile();
+  const darfLesen = darf(profile, "ernte.praemien:L", "ernte.statistik:L", "lohn.uebersicht:L");
+  const darfErfassen = darf(profile, "ernte.praemien:S");
+  const [ansicht, setAnsicht] = useState<Ansicht>("personen");
+  const reiter: [Ansicht, string][] = [
+    ["personen", "Je Person"],
+    ["tag", "Tagesliste"],
+    ...(darfErfassen ? ([["erfassen", "Erfassen"]] as [Ansicht, string][]) : []),
+  ];
+  return (
+    <div className="flex flex-col gap-5">
+      <ErntewirtschaftTabs />
+      <div className="print:hidden">
+        <PageHeader
+          icon={Award}
+          titel="Prämien – Erdbeeren"
+          beschreibung="Prämie = (Steigen + Sut − Stunden × Norm des Felds) × Bonus je Steige, nur wenn positiv. Norm und Bonus gelten je Feld und Tag."
+        />
+      </div>
+      {!darfLesen ? (
+        <p className="text-sm text-neutral-500">Keine Berechtigung.</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-4 border-b border-linie text-sm print:hidden">
+            {reiter.map(([w, l]) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setAnsicht(w)}
+                className={`-mb-px border-b-2 px-1 pb-2 ${
+                  ansicht === w ? "border-emerald-600 font-semibold text-emerald-800" : "border-transparent text-neutral-600 hover:text-emerald-800"
+                }`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          {ansicht === "erfassen" && darfErfassen ? (
+            <ErdbeerErfassung />
+          ) : (
+            <ErdbeerUebersicht ansicht={ansicht === "tag" ? "tag" : "personen"} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ErdbeerErfassung() {
   const { profile } = useProfile();
   const canEdit =
     darf(profile, "ernte.praemien:S");
@@ -453,7 +509,6 @@ export default function PraemienErdbeerenPage() {
   if (!canEdit) {
     return (
       <div className="flex flex-col gap-4">
-        <ErntewirtschaftTabs />
         <p className="text-neutral-500">
           Nur admin/hr/zeiterfassung/erntewirtschaft dürfen
           Erdbeeren-Prämien erfassen.
@@ -464,9 +519,7 @@ export default function PraemienErdbeerenPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <ErntewirtschaftTabs />
       <div className="print:hidden">
-        <PageHeader icon={Award} titel="Prämien – Erdbeeren" />
         <p className="text-sm text-neutral-500">
           Pro Mitarbeiter, Feld und Tag Steigen, Stunden und Sut (Abfall/
           nicht vermarktungsfähige Ware) erfassen. Norm und Bonus gelten je
