@@ -16,7 +16,7 @@ import { darf } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtHalbtag, VtStand } from "@/lib/types";
-import { HALBTAGE, farbeGeschlecht, fahrerStandId, zeitKurz } from "@/lib/vertrieb";
+import { HALBTAGE, farbeGeschlecht, fahrerStandId, planungsSaison, zeitKurz } from "@/lib/vertrieb";
 import { datumPlusTageIso, heuteLokalIso } from "@/lib/datum";
 import {
   datumKurz,
@@ -50,7 +50,38 @@ export default function VertriebWochePage() {
   const [nurProbleme, setNurProbleme] = useState(false);
   const [zeigeFeiertage, setZeigeFeiertage] = useState(false);
   const [neuFt, setNeuFt] = useState({ datum: "", name: "" });
+  const [zettelPerson, setZettelPerson] = useState("");
   const sucheRef = useRef<HTMLInputElement>(null);
+
+  // Außerhalb der Saison (Vorstellung 2026-12-02: Dezember offen, geplant
+  // war 2027 -> leere Vertreterliste): beim Öffnen gleich in die erste Woche
+  // der Planungssaison springen, wenn die aktuelle Saison keine Verkäufer hat.
+  const saisonStartMontag = useCallback(async (jahr: number) => {
+    const { data } = await getSupabaseClient()
+      .from("vt_stand_saison")
+      .select("eroeffnung")
+      .eq("saison_jahr", jahr)
+      .not("eroeffnung", "is", null)
+      .order("eroeffnung")
+      .limit(1);
+    const start = (data?.[0]?.eroeffnung as string | undefined) ?? `${jahr}-04-01`;
+    return montagVon(start);
+  }, []);
+  useEffect(() => {
+    const jahrHeute = Number(heuteLokalIso().slice(0, 4));
+    const ps = planungsSaison();
+    if (ps === jahrHeute) return;
+    (async () => {
+      const { count } = await getSupabaseClient().from("vt_verkaeufer_saison").select("id", { count: "exact", head: true }).eq("saison_jahr", jahrHeute);
+      if (count === 0) {
+        const m = await saisonStartMontag(ps);
+        setMontag((alt) => (alt === montagVon(heuteLokalIso()) ? m : alt));
+      }
+    })();
+  }, [saisonStartMontag]);
+  async function zurPlanungssaison() {
+    setMontag(await saisonStartMontag(planungsSaison()));
+  }
 
   const tage = useMemo(() => Array.from({ length: 7 }, (_, i) => datumPlusTageIso(montag, i)), [montag]);
 
@@ -127,6 +158,33 @@ export default function VertriebWochePage() {
     if (rest.length) res.push({ key: "ohne", titel: "Ohne Tour (Mo–Sa)", staende: rest });
     return res;
   }, [d, standById, standSuche, nurProbleme, plaene]);
+
+  const fahrerSo = useMemo(() => {
+    const m = new Set<number>();
+    for (const t of d?.touren ?? []) {
+      if (!t.aktiv || t.tagesart !== "SO") continue;
+      const f = fahrerStandId(d!.tourStaende.filter((x) => x.tour_id === t.id));
+      if (f != null) m.add(f);
+    }
+    return m;
+  }, [d]);
+
+  // Halbtage je Person in dieser Woche (für max. Halbtage/Woche)
+  const halbtageWoche = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const tp of plaene) for (const f of tp.felder.values()) if (f.emp && f.offen && !f.zu) m.set(f.emp, (m.get(f.emp) ?? 0) + 1);
+    return m;
+  }, [plaene]);
+
+  // Personen, die diese Woche eingeplant sind (Wochenzettel)
+  const personenWoche = useMemo(
+    () =>
+      [...halbtageWoche.keys()]
+        .map((id) => personById.get(id))
+        .filter((p): p is NonNullable<typeof p> => !!p)
+        .sort((a, b) => a.name.localeCompare(b.name, "de") || a.vorname.localeCompare(b.vorname, "de")),
+    [halbtageWoche, personById]
+  );
 
   const fahrerMoSa = useMemo(() => {
     const m = new Set<number>();
@@ -231,6 +289,9 @@ export default function VertriebWochePage() {
     const tp = plaene.find((x) => x.datum === auswahl.datum)!;
     const hs: VtHalbtag[] = auswahl.umfang === "TAG" ? ["VM", "NM"] : [auswahl.umfang];
     const q = sucheNormal(suche);
+    // Fährt die Person an diesem Stand die Tour? Dann braucht sie Führerschein.
+    const fahrerFeld = (tp.planTag === 7 ? fahrerSo : fahrerMoSa).has(auswahl.stand_id);
+    const maxJePerson = new Map(d.planung.filter((pl) => pl.saison_jahr === saisonVon(auswahl.datum)).map((pl) => [pl.employee_id, pl.max_halbtage_woche]));
     return d.planung
       .filter((pl) => pl.saison_jahr === saisonVon(auswahl.datum))
       .map((pl) => personById.get(pl.employee_id))
@@ -241,11 +302,18 @@ export default function VertriebWochePage() {
         const abwesend = d.abwesenheiten.find((a) => a.employee_id === p.id && a.von <= auswahl.datum && a.bis >= auswahl.datum && (a.halbtag === null || hs.includes(a.halbtag)));
         const woanders = [...tp.felder.values()].find((g) => hs.includes(g.halbtag) && g.emp === p.id && g.stand_id !== auswahl.stand_id);
         const kann = kannWerte.includes(false) ? false : kannWerte.every((k) => k === true) ? true : null;
-        const rang = (abwesend ? 10 : 0) + (kann === false ? 5 : kann === null ? 1 : 0) + (woanders ? 3 : 0);
-        return { p, kann, abwesend, woanders, rang };
+        const ohneFs = fahrerFeld && !hatFs(p.id);
+        const anz = halbtageWoche.get(p.id) ?? 0;
+        const max = maxJePerson.get(p.id) ?? null;
+        const schonHier = hs.filter((h) => tp.feld(auswahl.stand_id, h).emp === p.id).length;
+        const voll = max != null && anz + hs.length - schonHier > max;
+        const status: "ja" | "nein" | "?" = abwesend || kann === false || ohneFs ? "nein" : kann === true && !woanders && !voll ? "ja" : "?";
+        const rang = (abwesend ? 10 : 0) + (kann === false ? 5 : kann === null ? 1 : 0) + (ohneFs ? 5 : 0) + (woanders ? 3 : 0) + (voll ? 2 : 0);
+        return { p, kann, abwesend, woanders, ohneFs, anz, max, voll, status, rang };
       })
       .sort((a, b) => a.rang - b.rang || a.p.name.localeCompare(b.p.name, "de"));
-  }, [auswahl, d, plaene, suche, personById]);
+  }, [auswahl, d, plaene, suche, personById, fahrerMoSa, fahrerSo, hatFs, halbtageWoche]);
+  const keineVerkaeufer = !!auswahl && !!d && !d.planung.some((pl) => pl.saison_jahr === saisonVon(auswahl.datum));
 
   // --- Darstellung ------------------------------------------------------------------
   function chip(empId: string, warn: boolean) {
@@ -353,6 +421,19 @@ export default function VertriebWochePage() {
         }
       />
       {fehler && <p className="text-sm text-beere-600">{fehler}</p>}
+      {d && !tage.some((t) => d.planung.some((pl) => pl.saison_jahr === saisonVon(t))) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 print:hidden">
+          <span>
+            Für die Saison {saisonVon(montag)} sind keine Verkäufer eingeplant (Vertrieb → Verfügbarkeit). Deshalb gibt es in dieser Woche weder
+            Grundplan noch Vertretungs-Vorschläge.
+          </span>
+          {planungsSaison() !== saisonVon(montag) && (
+            <button className="btn-secondary text-xs" onClick={zurPlanungssaison}>
+              Zur Saison {planungsSaison()} springen
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 text-sm print:hidden">
         <input placeholder="Stand suchen …" value={standSuche} onChange={(e) => setStandSuche(e.target.value)} className="w-44" />
@@ -360,6 +441,23 @@ export default function VertriebWochePage() {
           <input type="checkbox" checked={nurProbleme} onChange={(e) => setNurProbleme(e.target.checked)} />
           nur Stände mit Lücken / Abwesenden
         </label>
+        {personenWoche.length > 0 && (
+          <span className="flex items-center gap-1">
+            <select value={zettelPerson} onChange={(e) => setZettelPerson(e.target.value)} className="w-52">
+              <option value="">Wochenzettel für …</option>
+              {personenWoche.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}, {p.vorname}
+                </option>
+              ))}
+            </select>
+            {zettelPerson && (
+              <Link href={`/vertrieb/druck/person?emp=${zettelPerson}&montag=${montag}`} className="btn-secondary text-xs" title="Wochenzettel für diese Person (DIN A4)">
+                <Printer className="mr-1 inline h-3 w-3" /> drucken
+              </Link>
+            )}
+          </span>
+        )}
         <button className="btn-secondary ml-auto text-xs" onClick={() => setZeigeFeiertage((x) => !x)}>
           Feiertage {jahr} ({feiertageJahr.length})
         </button>
@@ -536,27 +634,49 @@ export default function VertriebWochePage() {
             </div>
             <input ref={sucheRef} placeholder="Vertretung suchen …" value={suche} onChange={(e) => setSuche(e.target.value)} />
             <div className="-mx-1 flex-1 overflow-y-auto">
-              {kandidaten.map(({ p, kann, abwesend, woanders }) => (
+              {kandidaten.map(({ p, kann, abwesend, woanders, ohneFs, anz, max, voll, status }) => (
                 <button
                   key={p.id}
                   onClick={() => setzen(auswahl, "person", p.id)}
-                  className={`flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-emerald-50 ${abwesend || kann === false ? "text-beere-700" : ""}`}
+                  className={`flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-emerald-50 ${status === "nein" ? "text-beere-700" : ""}`}
                 >
                   <span className="h-3 w-3 shrink-0 rounded-sm border" style={farbeGeschlecht(p.geschlecht)} />
-                  <span className="w-3 text-center">{kann === true ? "✓" : kann === false ? "✗" : "?"}</span>
+                  <span className="w-3 shrink-0 text-center">{status === "ja" ? "✓" : status === "nein" ? "✗" : "?"}</span>
                   <span className="min-w-0 flex-1">
                     <span className="font-medium">
                       {p.vorname} {p.name}
                     </span>
                     {hatFs(p.id) && <Car className="ml-1 inline h-3 w-3 text-neutral-500" />}
                     <span className="block truncate text-neutral-500">
-                      {abwesend ? `abwesend${abwesend.grund ? `: ${abwesend.grund}` : ""}` : ""}
-                      {woanders ? `steht bei ${standById.get(woanders.stand_id)?.name} → dort dann „fehlt“` : ""}
+                      {[
+                        abwesend ? `abwesend${abwesend.grund ? `: ${abwesend.grund}` : ""}` : "",
+                        kann === false ? "kann an dem Tag nicht" : kann === null ? "Verfügbarkeit unbekannt" : "",
+                        ohneFs ? "kein Führerschein – hier wird die Tour gefahren" : "",
+                        woanders ? `steht bei ${standById.get(woanders.stand_id)?.name} → dort dann „fehlt“` : "",
+                        `${anz}${max != null ? `/${max}` : ""} Halbtage diese Woche${voll ? " – über dem Maximum" : ""}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </span>
                 </button>
               ))}
-              {kandidaten.length === 0 && <div className="px-1 py-2 text-sm text-neutral-500">Niemand gefunden.</div>}
+              {kandidaten.length === 0 && (
+                <div className="px-1 py-2 text-sm text-neutral-500">
+                  {keineVerkaeufer ? (
+                    <>
+                      Für die Saison {saisonVon(auswahl.datum)} sind keine Verkäufer eingeplant (Vertrieb → Verfügbarkeit).
+                      {planungsSaison() !== saisonVon(auswahl.datum) && (
+                        <button className="btn-secondary mt-1 block text-xs" onClick={() => (setAuswahl(null), zurPlanungssaison())}>
+                          Zur Saison {planungsSaison()} springen
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    "Niemand gefunden."
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </>
