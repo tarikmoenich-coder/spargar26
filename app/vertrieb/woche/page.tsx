@@ -619,6 +619,14 @@ export default function VertriebWochePage() {
             <div className="text-xs text-neutral-600">
               Grundplan: {aktFelder.map((f) => `${f.halbtag} ${f.grundEmp ? personName(f.grundEmp) : "niemand"}`).join(" · ")}
             </div>
+            {aktFelder.find((f) => f.abwesend) && (
+              <Link
+                href={`/vertrieb/vertretung?abw=${aktFelder.find((f) => f.abwesend)!.abwesend!.id}`}
+                className="rounded border border-beere-300 bg-beere-50 px-2 py-1 text-xs font-medium text-beere-800 hover:bg-beere-100"
+              >
+                {personName(aktFelder.find((f) => f.abwesend)!.emp ?? "")} ist abwesend – Vertretung für die ganze Abwesenheit regeln →
+              </Link>
+            )}
             <div className="flex flex-wrap gap-1 text-xs">
               {aktFelder.some((f) => f.aenderung) && (
                 <button className="btn-secondary px-2 py-0.5 text-xs" onClick={() => setzen(auswahl, "grundplan")}>

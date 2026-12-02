@@ -7,6 +7,7 @@
 // Grundplan (V3). Dazu Abwesenheiten mit Datum und der Führerschein (Pflicht
 // für den Fahrer der Tour).
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCheck } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
@@ -27,6 +28,8 @@ import type {
 } from "@/lib/types";
 import { HALBTAGE, WOCHENTAGE, planungsSaison } from "@/lib/vertrieb";
 import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
+import { datumPlusTageIso } from "@/lib/datum";
+import { vertretungenImZeitraum } from "@/lib/vertretung";
 
 type Person = {
   id: string;
@@ -56,6 +59,9 @@ export default function VertriebVerfuegbarkeitPage() {
   const [fehler, setFehler] = useState<string | null>(null);
   const [hinzu, setHinzu] = useState("");
   const [abw, setAbw] = useState({ employee_id: "", von: "", bis: "", halbtag: "", grund: "" });
+  // Paket 2: nach Eintragen/Verlängern direkt "Vertretung regeln" anbieten
+  const [vertretungHinweis, setVertretungHinweis] = useState<{ id: number; text: string } | null>(null);
+  const [bisEdit, setBisEdit] = useState<{ id: number; bis: string } | null>(null);
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
@@ -266,7 +272,7 @@ export default function VertriebVerfuegbarkeitPage() {
   async function abwesenheitAnlegen(e: React.FormEvent) {
     e.preventDefault();
     if (!abw.employee_id || !abw.von) return;
-    const { error } = await getSupabaseClient()
+    const { data, error } = await getSupabaseClient()
       .from("vt_abwesenheit")
       .insert({
         employee_id: abw.employee_id,
@@ -274,14 +280,95 @@ export default function VertriebVerfuegbarkeitPage() {
         bis: abw.bis || abw.von,
         halbtag: abw.halbtag || null,
         grund: abw.grund.trim() || null,
-      });
-    if (!error) setAbw({ employee_id: abw.employee_id, von: "", bis: "", halbtag: "", grund: "" });
+      })
+      .select("id")
+      .single();
+    if (!error) {
+      const p = personById.get(abw.employee_id);
+      setVertretungHinweis({ id: (data as { id: number }).id, text: `Abwesenheit ${p ? `${p.vorname} ${p.name}` : ""} eingetragen.` });
+      setAbw({ employee_id: abw.employee_id, von: "", bis: "", halbtag: "", grund: "" });
+    }
     return fehlerOderNeu(error);
   }
 
+  // Vertretungen im weggefallenen Zeitraum mit entfernen? (Rückfrage)
+  async function vertretungenEntfernen(a: VtAbwesenheit, von: string, bis: string): Promise<boolean> {
+    const sb = getSupabaseClient();
+    const { ids, fehler: f } = await vertretungenImZeitraum(sb, a.employee_id, von, bis, a.halbtag);
+    if (f) {
+      setFehler(f);
+      return false;
+    }
+    if (!ids.length) return true;
+    const ja = confirm(
+      `${ids.length} Halbtage im Zeitraum ${formatDatumDE(von)} – ${formatDatumDE(bis)} sind als Vertretung eingetragen.\n\nOK = Vertretungen entfernen, die Person steht dort wieder laut Grundplan.\nAbbrechen = Vertretungen bleiben stehen.`
+    );
+    if (!ja) return true;
+    const { error } = await sb.from("vt_tag_aenderung").delete().in("id", ids);
+    if (error) {
+      setFehler(error.message);
+      return false;
+    }
+    return true;
+  }
+
   async function abwesenheitLoeschen(id: number) {
+    const a = abwesenheiten.find((x) => x.id === id);
+    if (a && !(await vertretungenEntfernen(a, a.von, a.bis))) return;
     const { error } = await getSupabaseClient().from("vt_abwesenheit").delete().eq("id", id);
+    if (vertretungHinweis?.id === id) setVertretungHinweis(null);
     return fehlerOderNeu(error);
+  }
+
+  // Ende ändern: kürzer -> Vertretungen danach entfernen (Rückfrage);
+  // länger -> "Vertretung regeln" für die neuen Tage anbieten.
+  async function abwesenheitBisSetzen(a: VtAbwesenheit, neuBis: string) {
+    setBisEdit(null);
+    if (!neuBis || neuBis === a.bis) return;
+    if (neuBis < a.von) return setFehler("Das Ende liegt vor dem Beginn.");
+    if (neuBis < a.bis && !(await vertretungenEntfernen(a, datumPlusTageIso(neuBis, 1), a.bis))) return;
+    const { error } = await getSupabaseClient().from("vt_abwesenheit").update({ bis: neuBis }).eq("id", a.id);
+    if (!error && neuBis > a.bis) {
+      const p = personById.get(a.employee_id);
+      setVertretungHinweis({ id: a.id, text: `Abwesenheit ${p ? `${p.vorname} ${p.name}` : ""} bis ${formatDatumDE(neuBis)} verlängert.` });
+    }
+    return fehlerOderNeu(error);
+  }
+
+  function bisZelle(a: VtAbwesenheit) {
+    if (bisEdit?.id === a.id)
+      return (
+        <span className="inline-flex items-center gap-1">
+          <input type="date" min={a.von} value={bisEdit.bis} onChange={(e) => setBisEdit({ id: a.id, bis: e.target.value })} />
+          <button className="btn-secondary px-2 text-xs" onClick={() => abwesenheitBisSetzen(a, bisEdit.bis)}>
+            OK
+          </button>
+          <button className="btn-secondary px-2 text-xs" onClick={() => setBisEdit(null)}>
+            ✕
+          </button>
+        </span>
+      );
+    return (
+      <>
+        {formatDatumDE(a.von)}
+        {a.bis !== a.von && ` – ${formatDatumDE(a.bis)}`}
+      </>
+    );
+  }
+  function abwAktionen(a: VtAbwesenheit) {
+    return (
+      <span className="flex flex-wrap gap-1">
+        <Link href={`/vertrieb/vertretung?abw=${a.id}`} className="btn-secondary px-2 text-xs">
+          Vertretung
+        </Link>
+        <button className="btn-secondary px-2 text-xs" onClick={() => setBisEdit({ id: a.id, bis: a.bis })} title="verlängern oder verkürzen">
+          Ende ändern
+        </button>
+        <button className="btn-secondary px-2 text-xs" onClick={() => abwesenheitLoeschen(a.id)}>
+          Löschen
+        </button>
+      </span>
+    );
   }
 
   const nichtGeplant = personen.filter((p) => !planung.some((pl) => pl.employee_id === p.id));
@@ -486,6 +573,17 @@ export default function VertriebVerfuegbarkeitPage() {
 
       <section className="flex flex-col gap-3">
         <h2 className="font-semibold text-emerald-900">Abwesenheiten {saison}</h2>
+        {vertretungHinweis && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+            <span>{vertretungHinweis.text}</span>
+            <Link href={`/vertrieb/vertretung?abw=${vertretungHinweis.id}`} className="btn text-xs">
+              Vertretung regeln →
+            </Link>
+            <button className="ml-auto text-emerald-700" onClick={() => setVertretungHinweis(null)} aria-label="Hinweis schließen">
+              ✕
+            </button>
+          </div>
+        )}
         {darfPflegen && zeilen.length > 0 && (
           <form onSubmit={abwesenheitAnlegen} className="grid grid-cols-2 items-end gap-2 text-sm sm:flex sm:flex-wrap">
             <select required className="col-span-2 sm:col-span-1" value={abw.employee_id} onChange={(e) => setAbw({ ...abw, employee_id: e.target.value })}>
@@ -529,17 +627,11 @@ export default function VertriebVerfuegbarkeitPage() {
                   <div className="min-w-0">
                     <div className="font-medium">{p ? `${p.name}, ${p.vorname}` : "—"}</div>
                     <div className="text-neutral-600">
-                      {formatDatumDE(a.von)}
-                      {a.bis !== a.von && ` – ${formatDatumDE(a.bis)}`} ·{" "}
-                      {a.halbtag === "VM" ? "Vormittag" : a.halbtag === "NM" ? "Nachmittag" : "ganzer Tag"}
+                      {bisZelle(a)} · {a.halbtag === "VM" ? "Vormittag" : a.halbtag === "NM" ? "Nachmittag" : "ganzer Tag"}
                     </div>
                     {a.grund && <div className="text-neutral-500">{a.grund}</div>}
+                    {darfPflegen && <div className="mt-2">{abwAktionen(a)}</div>}
                   </div>
-                  {darfPflegen && (
-                    <button className="btn-secondary shrink-0 px-2 text-xs" onClick={() => abwesenheitLoeschen(a.id)}>
-                      Löschen
-                    </button>
-                  )}
                 </li>
               );
             })}
@@ -560,18 +652,11 @@ export default function VertriebVerfuegbarkeitPage() {
                 return (
                   <tr key={a.id}>
                     <td>{p ? `${p.name}, ${p.vorname}` : "—"}</td>
-                    <td className="whitespace-nowrap">
-                      {formatDatumDE(a.von)}
-                      {a.bis !== a.von && ` – ${formatDatumDE(a.bis)}`}
-                    </td>
+                    <td className="whitespace-nowrap">{bisZelle(a)}</td>
                     <td>{a.halbtag === "VM" ? "Vormittag" : a.halbtag === "NM" ? "Nachmittag" : "ganzer Tag"}</td>
                     <td>{a.grund}</td>
                     {darfPflegen && (
-                      <td>
-                        <button className="btn-secondary px-2 text-xs" onClick={() => abwesenheitLoeschen(a.id)}>
-                          Löschen
-                        </button>
-                      </td>
+                      <td>{abwAktionen(a)}</td>
                     )}
                   </tr>
                 );
