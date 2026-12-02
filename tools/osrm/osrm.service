@@ -5,7 +5,7 @@ Requires=docker.service
 
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f osrm
-ExecStart=/usr/bin/docker run --rm --name osrm -m 1g --memory-swap 1g -p 127.0.0.1:5000:5000 -v /opt/osrm/aktuell:/data:ro ghcr.io/project-osrm/osrm-backend:v5.27.1 osrm-routed --algorithm mld --mmap /data/gebiet.osrm
+ExecStart=/usr/bin/docker run --rm --name osrm -m 1g --memory-swap 1g -p 127.0.0.1:5000:5000 -v /opt/osrm/aktuell:/data:ro ghcr.io/project-osrm/osrm-backend:v5.27.1 osrm-routed --algorithm mld --mmap on /data/gebiet.osrm
 ExecStop=/usr/bin/docker stop osrm
 Restart=always
 RestartSec=10
