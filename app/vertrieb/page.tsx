@@ -18,7 +18,7 @@ import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtHalbtag, VtStand, VtStandSaison, VtStandZeit, VtTour, VtTourStand } from "@/lib/types";
-import { saisonText } from "@/lib/tagesplan";
+import { datumKurz } from "@/lib/tagesplan";
 import {
   HALBTAGE,
   WOCHENTAGE,
@@ -108,6 +108,13 @@ export default function VertriebStaendePage() {
   const [tourStaende, setTourStaende] = useState<VtTourStand[]>([]);
   const [standSaison, setStandSaison] = useState<VtStandSaison[]>([]);
   const saison = planungsSaison();
+  // Spalte "geöffnet": ab–bis der Planungssaison; ohne Eintrag = ganze Saison
+  const geoeffnetZelle = (standId: number) => {
+    const ss = standSaison.find((x) => x.stand_id === standId && x.saison_jahr === saison);
+    if (!ss || (!ss.eroeffnung && !ss.schluss)) return <span className="text-neutral-400">ganze Saison</span>;
+    if (ss.eroeffnung && ss.schluss) return `${datumKurz(ss.eroeffnung)}–${datumKurz(ss.schluss)}`;
+    return ss.eroeffnung ? `ab ${datumKurz(ss.eroeffnung)}` : `bis ${datumKurz(ss.schluss!)}`;
+  };
   const [loading, setLoading] = useState(true);
   const [fehler, setFehler] = useState<string | null>(null);
   const [suche, setSuche] = useState("");
@@ -490,6 +497,7 @@ export default function VertriebStaendePage() {
                 <th>Name</th>
                 <th>Tour Mo–Sa</th>
                 <th>Tour So</th>
+                <th title={`Saison ${saison}: geöffnet ab / bis (leer = ganze Saison)`}>geöffnet {saison}</th>
                 {WOCHENTAGE.map((t) => (
                   <th key={t.nr} className="text-center">
                     {t.kurz}
@@ -519,18 +527,12 @@ export default function VertriebStaendePage() {
                     <tr className={s.aktiv ? "" : "opacity-50"}>
                       <td className="font-medium">{s.nummer}</td>
                       <td>
-                        <div>
-                          {s.name}
-                          {saisonText(standSaison, s.id, saison) && (
-                            <span className="ml-2 text-xs text-amber-700" title={`Saison ${saison}`}>
-                              {saisonText(standSaison, s.id, saison)}
-                            </span>
-                          )}
-                        </div>
+                        <div>{s.name}</div>
                         {s.adresse && <div className="text-xs text-neutral-500">{s.adresse}</div>}
                       </td>
                       <td className="whitespace-nowrap">{tourZelle("MO_SA")}</td>
                       <td className="whitespace-nowrap">{tourZelle("SO")}</td>
+                      <td className="whitespace-nowrap text-xs">{geoeffnetZelle(s.id)}</td>
                       {WOCHENTAGE.map((t) => (
                         <td key={t.nr} className="whitespace-nowrap text-center text-xs leading-tight">
                           {HALBTAGE.map((h) => {
@@ -564,7 +566,7 @@ export default function VertriebStaendePage() {
                     </tr>
                     {bearbeite === s.id && (
                       <tr>
-                        <td colSpan={darfPflegen ? 13 : 12}>{formular}</td>
+                        <td colSpan={darfPflegen ? 14 : 13}>{formular}</td>
                       </tr>
                     )}
                   </Fragment>
