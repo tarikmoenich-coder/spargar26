@@ -21,6 +21,7 @@ import type { VtGrundplan, VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, planungsSaison } from "@/lib/vertrieb";
 import { sucheNormal } from "@/lib/suche";
+import { hofHolen, kmText, minutenText, routenSchluessel, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
 
 const StandKarte = dynamic(() => import("@/components/StandKarte"), {
   ssr: false,
@@ -167,24 +168,58 @@ export default function VertriebKartePage() {
     setFokus({ bounds: [[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], ts: Date.now() });
   }
 
-  const tourLinien: TourLinie[] = useMemo(() => {
-    if (!tourenAn) return [];
-    return tourenDerArt.map((t) => ({
-      tourId: t.id,
-      farbe: tourFarbe.get(t.id) ?? OHNE_TOUR_FARBE,
-      coords: eintraegeVon(t.id)
+  // Paket 5: Touren starten am Hof (Traccar-Geofence "ist_hof") und folgen
+  // der Straße (OSRM). Ohne Routenserver: Luftlinie wie bisher.
+  const [hof, setHof] = useState<LngLat | null>(null);
+  const [routen, setRouten] = useState<Map<string, Strassenroute | null>>(new Map());
+  useEffect(() => {
+    if (tourenAn) hofHolen().then(setHof);
+  }, [tourenAn]);
+  const tourPunkte = useMemo(() => {
+    const m = new Map<number, LngLat[]>();
+    if (!tourenAn) return m;
+    for (const t of tourenDerArt) {
+      const pts = eintraegeVon(t.id)
         .map((e) => {
           // ausgewählter Stand: ungespeicherte Position mitziehen
           const st = standById.get(e.stand_id);
-          if (st && st.id === auswahlId && entwurf && entwurf.lat !== null && entwurf.lng !== null)
-            return [entwurf.lng, entwurf.lat] as [number, number];
-          return st && st.lat !== null && st.lng !== null ? ([st.lng, st.lat] as [number, number]) : null;
+          if (st && st.id === auswahlId && entwurf && entwurf.lat !== null && entwurf.lng !== null) return [entwurf.lng, entwurf.lat] as LngLat;
+          return st && st.lat !== null && st.lng !== null ? ([st.lng, st.lat] as LngLat) : null;
         })
-        .filter((x): x is [number, number] => !!x),
-      hervorgehoben: tourHervor === t.id,
-      gedimmt: tourHervor !== null && tourHervor !== t.id,
-    }));
-  }, [tourenAn, tourenDerArt, tourFarbe, eintraegeVon, standById, tourHervor, auswahlId, entwurf]);
+        .filter((x): x is LngLat => !!x);
+      m.set(t.id, hof && pts.length ? [hof, ...pts] : pts);
+    }
+    return m;
+  }, [tourenAn, tourenDerArt, eintraegeVon, standById, auswahlId, entwurf, hof]);
+  useEffect(() => {
+    // kurz warten, damit beim Ziehen eines Punkts nicht jede Bewegung fragt
+    const timer = setTimeout(() => {
+      for (const pts of tourPunkte.values()) {
+        const key = routenSchluessel(pts);
+        if (pts.length < 2 || routen.has(key)) continue;
+        strassenrouteHolen(pts).then((r) => setRouten((alt) => new Map(alt).set(key, r)));
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [tourPunkte, routen]);
+  const routeVon = (tourId: number) => {
+    const pts = tourPunkte.get(tourId);
+    return pts ? routen.get(routenSchluessel(pts)) ?? null : null;
+  };
+
+  const tourLinien: TourLinie[] = useMemo(() => {
+    if (!tourenAn) return [];
+    return tourenDerArt.map((t) => {
+      const pts = tourPunkte.get(t.id) ?? [];
+      return {
+        tourId: t.id,
+        farbe: tourFarbe.get(t.id) ?? OHNE_TOUR_FARBE,
+        coords: routen.get(routenSchluessel(pts))?.coords ?? pts,
+        hervorgehoben: tourHervor === t.id,
+        gedimmt: tourHervor !== null && tourHervor !== t.id,
+      };
+    });
+  }, [tourenAn, tourenDerArt, tourFarbe, tourPunkte, routen, tourHervor]);
 
   const tourVonStand = useMemo(() => {
     const m = new Map<string, VtTourStand>();
@@ -512,6 +547,14 @@ export default function VertriebKartePage() {
                             Tour {t.nummer}
                             {t.name && <span className="text-neutral-500"> · {t.name}</span>}
                           </span>
+                          {(() => {
+                            const r = routeVon(t.id);
+                            return r ? (
+                              <span className="text-xs tabular-nums text-neutral-500">
+                                {kmText(r.meter)} · {minutenText(r.sekunden)}
+                              </span>
+                            ) : null;
+                          })()}
                           <span className="text-xs text-neutral-400">{n}</span>
                         </button>
                       </li>
@@ -521,7 +564,7 @@ export default function VertriebKartePage() {
                 </ul>
                 <p className="text-xs text-neutral-500">
                   Schild am Punkt = Reihenfolge der Tour (1 = erster Halt), <Car className="inline h-3 w-3" /> = Fahrer-Stand
-                  (letzter Halt, der Fahrer setzt alle anderen vorher ab), W = nur Ware. Graue Punkte: ohne Tour. Tour anklicken = hervorheben. Info
+                  (letzter Halt, der Fahrer setzt alle anderen vorher ab), W = nur Ware. Linie ab Hof{hof ? "" : " (Hof-Position nicht verfügbar)"}, km/Fahrzeit = Straßenroute Hof bis Fahrer-Stand ohne Haltezeiten. Graue Punkte: ohne Tour. Tour anklicken = hervorheben. Info
                   zum Stand: Maus 1 Sekunde auf dem Punkt halten.
                 </p>
               </>

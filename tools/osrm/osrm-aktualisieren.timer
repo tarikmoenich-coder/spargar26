@@ -1,0 +1,9 @@
+[Unit]
+Description=OSRM Kartendaten monatlich erneuern
+
+[Timer]
+OnCalendar=*-*-03 03:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
