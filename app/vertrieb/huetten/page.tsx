@@ -1,0 +1,620 @@
+"use client";
+
+// Vertrieb → Hütten (Paket 6, docs/vertrieb-anregungen-plan.md; Nutzer
+// 2026-12-03 "Hört sich mega gut an!"): Auf- und Abbau der Verkaufshütten.
+// - Wochenansicht Mo–So, Stände per Mehrfachauswahl auf einen Tag legen
+//   (fürs Handy gebaut), Reihenfolge je Tag, Straßenroute ab Hof.
+// - Aufbau erledigt nur MIT Foto ("Hütte steht"), Abbau Foto freiwillig.
+// - "Vermieter informiert" mit Datum und Name (Vertriebsteam).
+// Logistik-Mitarbeiter: eigene Rolle mit Recht vertrieb.huetten.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Camera, Check, ChevronLeft, ChevronRight, Navigation, Tent, X } from "lucide-react";
+import { getSupabaseClient } from "@/lib/supabase/client";
+import { useProfile } from "@/lib/useProfile";
+import { darf } from "@/lib/rollen";
+import PageHeader from "@/components/PageHeader";
+import VertriebTabs from "@/components/VertriebTabs";
+import type { VtHuetteArt, VtHuetteEinsatz, VtStand, VtStandSaison } from "@/lib/types";
+import { planungsSaison, WOCHENTAGE } from "@/lib/vertrieb";
+import { datumKurz, kalenderwoche, montagVon } from "@/lib/tagesplan";
+import { datumPlusTageIso } from "@/lib/datum";
+import { sucheNormal } from "@/lib/suche";
+import { bildVerkleinern } from "@/lib/unterkunft";
+import { hofHolen, kmText, minutenText, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
+
+const BUCKET = "vertrieb-fotos";
+const ART_LABEL: Record<VtHuetteArt, string> = { aufbau: "Aufbau", abbau: "Abbau" };
+const ART_STIL: Record<VtHuetteArt, string> = {
+  aufbau: "bg-emerald-100 text-emerald-800",
+  abbau: "bg-amber-100 text-amber-800",
+};
+
+function heuteIso(): string {
+  return new Date().toLocaleDateString("sv-SE");
+}
+function zeitpunktKurz(iso: string): string {
+  return new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" });
+}
+
+export default function VertriebHuettenPage() {
+  const { profile } = useProfile();
+  const darfPflegen = darf(profile, "vertrieb.huetten:S", "vertrieb.planung:S");
+
+  const [saison, setSaison] = useState(planungsSaison());
+  const [staende, setStaende] = useState<VtStand[]>([]);
+  const [standSaison, setStandSaison] = useState<VtStandSaison[]>([]);
+  const [einsaetze, setEinsaetze] = useState<VtHuetteEinsatz[]>([]);
+  const [namen, setNamen] = useState<Map<string, string>>(new Map());
+  const [loading, setLoading] = useState(true);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [meldung, setMeldung] = useState<string | null>(null);
+  const [montag, setMontag] = useState<string | null>(null);
+
+  // Einplanen
+  const [art, setArt] = useState<VtHuetteArt>("aufbau");
+  const [gewaehlt, setGewaehlt] = useState<Set<number>>(new Set());
+  const [zielTag, setZielTag] = useState<string>("");
+  const [suche, setSuche] = useState("");
+  const [arbeitet, setArbeitet] = useState(false);
+
+  // Fotos (signierte Links) und Foto-Aufnahme
+  const [fotoUrls, setFotoUrls] = useState<Map<string, string>>(new Map());
+  const [grossFoto, setGrossFoto] = useState<string | null>(null);
+  const fotoInput = useRef<HTMLInputElement>(null);
+  const fotoFuer = useRef<VtHuetteEinsatz | null>(null);
+
+  const [hof, setHof] = useState<LngLat | null>(null);
+  const [routen, setRouten] = useState<Map<string, Strassenroute | null>>(new Map());
+
+  const load = useCallback(async () => {
+    const sb = getSupabaseClient();
+    const [s, ss, e] = await Promise.all([
+      sb.from("vt_stand").select("*").order("nummer"),
+      sb.from("vt_stand_saison").select("*").eq("saison_jahr", saison),
+      sb.from("vt_huette_einsatz").select("*").eq("saison_jahr", saison).order("datum").order("reihenfolge").order("id"),
+    ]);
+    const err = s.error ?? e.error;
+    setFehler(err ? err.message : null);
+    setStaende((s.data as VtStand[]) ?? []);
+    setStandSaison(ss.error ? [] : ((ss.data as VtStandSaison[]) ?? []));
+    const liste = (e.data as VtHuetteEinsatz[]) ?? [];
+    setEinsaetze(liste);
+    const ids = [...new Set(liste.flatMap((x) => [x.erledigt_von, x.vermieter_informiert_von]).filter((x): x is string => !!x))];
+    if (ids.length) {
+      const { data } = await sb.from("profile_namen").select("id, full_name").in("id", ids);
+      setNamen(new Map(((data as { id: string; full_name: string | null }[] | null) ?? []).map((x) => [x.id, x.full_name ?? "?"])));
+    }
+    setLoading(false);
+  }, [saison]);
+
+  useEffect(() => {
+    setLoading(true);
+    load();
+  }, [load]);
+  useEffect(() => {
+    hofHolen().then(setHof);
+  }, []);
+
+  // Startwoche: diese Woche (Saison läuft) bzw. erste Woche mit Einsätzen bzw. März
+  useEffect(() => {
+    if (loading || montag) return;
+    const heute = heuteIso();
+    if (Number(heute.slice(0, 4)) === saison) return setMontag(montagVon(heute));
+    const erster = einsaetze.map((x) => x.datum).sort()[0];
+    setMontag(montagVon(erster ?? `${saison}-03-01`));
+  }, [loading, montag, saison, einsaetze]);
+
+  const standById = useMemo(() => new Map(staende.map((s) => [s.id, s])), [staende]);
+  const saisonVon = useMemo(() => new Map(standSaison.map((x) => [x.stand_id, x])), [standSaison]);
+  const tage = useMemo(() => (montag ? WOCHENTAGE.map((w, i) => ({ ...w, datum: datumPlusTageIso(montag, i) })) : []), [montag]);
+  useEffect(() => {
+    if (tage.length && !tage.some((t) => t.datum === zielTag)) {
+      const heute = heuteIso();
+      setZielTag(tage.find((t) => t.datum === heute)?.datum ?? tage[0].datum);
+    }
+  }, [tage, zielTag]);
+
+  const jeTag = useMemo(() => {
+    const m = new Map<string, VtHuetteEinsatz[]>();
+    for (const e of einsaetze) m.set(e.datum, [...(m.get(e.datum) ?? []), e]);
+    for (const l of m.values()) l.sort((a, b) => a.reihenfolge - b.reihenfolge || a.id - b.id);
+    return m;
+  }, [einsaetze]);
+
+  // Noch einzuplanen: aktive Stände ohne Einsatz dieser Art in der Saison
+  const offen = useMemo(() => {
+    const geplant = new Set(einsaetze.filter((e) => e.art === art).map((e) => e.stand_id));
+    const q = sucheNormal(suche);
+    return staende
+      .filter((s) => s.aktiv && !geplant.has(s.id))
+      .filter((s) => !q || sucheNormal(`${s.nummer} ${s.name} ${s.adresse ?? ""}`).includes(q));
+  }, [staende, einsaetze, art, suche]);
+
+  // Hinweis: Aufbau erst nach der Eröffnung / Abbau vor dem Schluss
+  function terminWarnung(e: VtHuetteEinsatz): string | null {
+    const ss = saisonVon.get(e.stand_id);
+    if (e.art === "aufbau" && ss?.eroeffnung && e.datum > ss.eroeffnung) return `Eröffnung schon am ${datumKurz(ss.eroeffnung)}`;
+    if (e.art === "abbau" && ss?.schluss && e.datum < ss.schluss) return `Stand offen bis ${datumKurz(ss.schluss)}`;
+    return null;
+  }
+
+  // --- Straßenroute je Tag (Hof -> Stände in Reihenfolge) -----------------------------
+  const punkteVon = useCallback(
+    (liste: VtHuetteEinsatz[]): LngLat[] => {
+      const p: LngLat[] = [];
+      for (const e of liste) {
+        const s = standById.get(e.stand_id);
+        if (s && s.lat != null && s.lng != null) p.push([s.lng, s.lat]);
+      }
+      return hof && p.length ? [hof, ...p] : [];
+    },
+    [standById, hof]
+  );
+  useEffect(() => {
+    let aus = false;
+    for (const t of tage) {
+      const punkte = punkteVon(jeTag.get(t.datum) ?? []);
+      if (punkte.length < 2) continue;
+      const k = punkte.map((x) => x.join(",")).join(";");
+      if (routen.has(k)) continue;
+      strassenrouteHolen(punkte).then((r) => !aus && setRouten((alt) => new Map(alt).set(k, r)));
+    }
+    return () => {
+      aus = true;
+    };
+  }, [tage, jeTag, punkteVon, routen]);
+  const routeVon = (liste: VtHuetteEinsatz[]) => {
+    const punkte = punkteVon(liste);
+    if (punkte.length < 2) return null;
+    return routen.get(punkte.map((x) => x.join(",")).join(";")) ?? null;
+  };
+  // Navigation in Google Maps (lat,lng), bis 9 Zwischenziele
+  const mapsLink = (liste: VtHuetteEinsatz[]) => {
+    const p = punkteVon(liste).map(([lng, lat]) => `${lat},${lng}`);
+    if (p.length < 2) return null;
+    const ziel = p[p.length - 1];
+    const zwischen = p.slice(1, -1).slice(0, 9);
+    return `https://www.google.com/maps/dir/?api=1&origin=${p[0]}&destination=${ziel}${zwischen.length ? `&waypoints=${encodeURIComponent(zwischen.join("|"))}` : ""}&travelmode=driving`;
+  };
+
+  // --- Fotos der angezeigten Woche signieren -------------------------------------------
+  useEffect(() => {
+    const pfade = tage
+      .flatMap((t) => jeTag.get(t.datum) ?? [])
+      .map((e) => e.foto_pfad)
+      .filter((x): x is string => !!x && !fotoUrls.has(x));
+    if (!pfade.length) return;
+    getSupabaseClient()
+      .storage.from(BUCKET)
+      .createSignedUrls(pfade, 3600)
+      .then(({ data }) => {
+        if (!data) return;
+        setFotoUrls((alt) => {
+          const n = new Map(alt);
+          for (const d of data) if (d.path && d.signedUrl) n.set(d.path, d.signedUrl);
+          return n;
+        });
+      });
+  }, [tage, jeTag, fotoUrls]);
+
+  // --- Schreiben -----------------------------------------------------------------------
+  async function aufTagLegen() {
+    if (!gewaehlt.size || !zielTag) return;
+    setArbeitet(true);
+    setFehler(null);
+    const start = Math.max(0, ...(jeTag.get(zielTag) ?? []).map((e) => e.reihenfolge));
+    const liste = offen.filter((s) => gewaehlt.has(s.id));
+    const neu = liste.map((s, i) => ({ stand_id: s.id, saison_jahr: saison, art, datum: zielTag, reihenfolge: start + i + 1 }));
+    const { error } = await getSupabaseClient().from("vt_huette_einsatz").insert(neu);
+    setArbeitet(false);
+    if (error) return setFehler(error.message);
+    setMeldung(`${neu.length} × ${ART_LABEL[art]} auf ${WOCHENTAGE.find((w) => w.nr === tage.findIndex((t) => t.datum === zielTag) + 1)?.lang ?? ""} ${datumKurz(zielTag)} gelegt.`);
+    setGewaehlt(new Set());
+    load();
+  }
+
+  async function aendern(e: VtHuetteEinsatz, patch: Partial<VtHuetteEinsatz>) {
+    setFehler(null);
+    // sofort anzeigen, danach neu laden
+    setEinsaetze((alt) => alt.map((x) => (x.id === e.id ? { ...x, ...patch } : x)));
+    if (patch.vermieter_informiert_von && profile) setNamen((alt) => new Map(alt).set(profile.id, profile.full_name));
+    const { error } = await getSupabaseClient()
+      .from("vt_huette_einsatz")
+      .update({ ...patch, geaendert_am: new Date().toISOString() })
+      .eq("id", e.id);
+    if (error) setFehler(error.message);
+    load();
+  }
+
+  async function verschieben(liste: VtHuetteEinsatz[], i: number, richtung: -1 | 1) {
+    const j = i + richtung;
+    if (j < 0 || j >= liste.length) return;
+    const neu = [...liste];
+    [neu[i], neu[j]] = [neu[j], neu[i]];
+    const sb = getSupabaseClient();
+    const ergebnisse = await Promise.all(neu.map((e, k) => (e.reihenfolge === k + 1 ? null : sb.from("vt_huette_einsatz").update({ reihenfolge: k + 1 }).eq("id", e.id))));
+    const err = ergebnisse.find((r) => r?.error)?.error;
+    if (err) setFehler(err.message);
+    load();
+  }
+
+  async function entfernen(e: VtHuetteEinsatz) {
+    const s = standById.get(e.stand_id);
+    if (!confirm(`${ART_LABEL[e.art]} ${s?.name ?? ""} wieder aus dem Plan nehmen?`)) return;
+    const { error } = await getSupabaseClient().from("vt_huette_einsatz").delete().eq("id", e.id);
+    if (error) setFehler(error.message);
+    load();
+  }
+
+  function fotoAufnehmen(e: VtHuetteEinsatz) {
+    fotoFuer.current = e;
+    if (fotoInput.current) {
+      fotoInput.current.value = "";
+      fotoInput.current.click();
+    }
+  }
+
+  // Erledigt melden (Aufbau nur mit Foto - prüft auch die Datenbank)
+  async function erledigt(e: VtHuetteEinsatz, datei: File | null) {
+    if (e.art === "aufbau" && !datei) return setFehler("Für den Aufbau bitte ein Foto der stehenden Hütte machen.");
+    setArbeitet(true);
+    setFehler(null);
+    const sb = getSupabaseClient();
+    let pfad: string | null = null;
+    try {
+      if (datei) {
+        const bild = await bildVerkleinern(datei);
+        pfad = `huetten/${e.saison_jahr}/${e.id}-${e.art}-${Date.now()}.jpg`;
+        const up = await sb.storage.from(BUCKET).upload(pfad, bild.blob, { contentType: "image/jpeg" });
+        if (up.error) throw new Error(`Foto nicht gespeichert: ${up.error.message}`);
+      }
+      const { error } = await sb
+        .from("vt_huette_einsatz")
+        .update({ erledigt_am: new Date().toISOString(), erledigt_von: profile?.id ?? null, foto_pfad: pfad, geaendert_am: new Date().toISOString() })
+        .eq("id", e.id);
+      if (error) {
+        if (pfad) await sb.storage.from(BUCKET).remove([pfad]);
+        throw new Error(error.message);
+      }
+      const s = standById.get(e.stand_id);
+      setMeldung(`${s?.name ?? "Stand"}: ${e.art === "aufbau" ? "Hütte steht" : "Hütte abgebaut"} ✓`);
+    } catch (err) {
+      setFehler(err instanceof Error ? err.message : "Fehler beim Speichern");
+    }
+    setArbeitet(false);
+    load();
+  }
+
+  async function erledigtZuruecknehmen(e: VtHuetteEinsatz) {
+    if (!confirm("Erledigt zurücknehmen? Das Foto wird gelöscht.")) return;
+    const sb = getSupabaseClient();
+    const { error } = await sb.from("vt_huette_einsatz").update({ erledigt_am: null, erledigt_von: null, foto_pfad: null }).eq("id", e.id);
+    if (error) return setFehler(error.message);
+    if (e.foto_pfad) await sb.storage.from(BUCKET).remove([e.foto_pfad]);
+    load();
+  }
+
+  function vermieter(e: VtHuetteEinsatz, an: boolean) {
+    aendern(e, an ? { vermieter_informiert_am: new Date().toISOString(), vermieter_informiert_von: profile?.id ?? null } : { vermieter_informiert_am: null, vermieter_informiert_von: null });
+  }
+
+  // --- Zahlen ------------------------------------------------------------------------
+  const zahlen = useMemo(() => {
+    const aktiv = staende.filter((s) => s.aktiv).length;
+    const z = (a: VtHuetteArt) => {
+      const l = einsaetze.filter((e) => e.art === a);
+      return { geplant: l.length, erledigt: l.filter((e) => e.erledigt_am).length };
+    };
+    return { aktiv, aufbau: z("aufbau"), abbau: z("abbau") };
+  }, [staende, einsaetze]);
+  const nichtInformiert = useMemo(
+    () => einsaetze.filter((e) => !e.vermieter_informiert_am && !e.erledigt_am).sort((a, b) => a.datum.localeCompare(b.datum)),
+    [einsaetze]
+  );
+
+  // --- Darstellung -------------------------------------------------------------------
+  function vermieterFeld(e: VtHuetteEinsatz) {
+    return (
+      <label className="flex items-center gap-1.5 text-xs text-neutral-700">
+        <input type="checkbox" disabled={!darfPflegen} checked={!!e.vermieter_informiert_am} onChange={(ev) => vermieter(e, ev.target.checked)} />
+        Vermieter informiert
+        {e.vermieter_informiert_am && (
+          <span className="text-neutral-500">
+            ({zeitpunktKurz(e.vermieter_informiert_am)}
+            {e.vermieter_informiert_von ? `, ${namen.get(e.vermieter_informiert_von) ?? "?"}` : ""})
+          </span>
+        )}
+      </label>
+    );
+  }
+
+  function eintrag(e: VtHuetteEinsatz, liste: VtHuetteEinsatz[], i: number) {
+    const s = standById.get(e.stand_id);
+    const warn = terminWarnung(e);
+    const foto = e.foto_pfad ? fotoUrls.get(e.foto_pfad) : undefined;
+    return (
+      <li key={e.id} className={`flex flex-col gap-1.5 rounded border p-2 ${e.erledigt_am ? "border-emerald-300 bg-emerald-50/50" : "border-linie bg-white"}`}>
+        <div className="flex items-start gap-2">
+          <span className="mt-0.5 w-5 shrink-0 text-center text-xs text-neutral-500">{i + 1}.</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${ART_STIL[e.art]}`}>{ART_LABEL[e.art]}</span>
+              <span className="font-medium">
+                {s ? `${s.nummer} ${s.name}` : `Stand #${e.stand_id}`}
+              </span>
+            </div>
+            {s?.adresse && <div className="text-xs text-neutral-500">{s.adresse}</div>}
+            {s && (s.lat == null || s.lng == null) && <div className="text-xs text-amber-700">ohne Position auf der Karte - fehlt in der Route</div>}
+            {warn && !e.erledigt_am && <div className="text-xs font-medium text-amber-700">⚠ {warn}</div>}
+          </div>
+          {foto && (
+            <button onClick={() => setGrossFoto(foto)} className="shrink-0" title="Foto groß">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={foto} alt="Foto der Hütte" className="h-14 w-14 rounded object-cover" />
+            </button>
+          )}
+        </div>
+        {e.erledigt_am ? (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-emerald-800">
+            <Check className="h-4 w-4" />
+            {e.art === "aufbau" ? "steht seit" : "abgebaut am"} {zeitpunktKurz(e.erledigt_am)}
+            {e.erledigt_von && <span className="text-xs text-neutral-500">({namen.get(e.erledigt_von) ?? "?"})</span>}
+            {darfPflegen && (
+              <button className="ml-auto text-xs text-neutral-500 underline" onClick={() => erledigtZuruecknehmen(e)}>
+                zurücknehmen
+              </button>
+            )}
+          </div>
+        ) : (
+          darfPflegen && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {e.art === "aufbau" ? (
+                <button className="btn flex items-center gap-1 px-3 py-2" disabled={arbeitet} onClick={() => fotoAufnehmen(e)}>
+                  <Camera className="h-4 w-4" /> Hütte steht
+                </button>
+              ) : (
+                <>
+                  <button className="btn flex items-center gap-1 px-3 py-2" disabled={arbeitet} onClick={() => fotoAufnehmen(e)}>
+                    <Camera className="h-4 w-4" /> Abgebaut + Foto
+                  </button>
+                  <button className="btn-secondary px-3 py-2" disabled={arbeitet} onClick={() => erledigt(e, null)}>
+                    Abgebaut
+                  </button>
+                </>
+              )}
+              <span className="ml-auto flex items-center gap-1">
+                <button className="rounded border border-linie p-1.5 disabled:opacity-30" disabled={i === 0} onClick={() => verschieben(liste, i, -1)} title="früher anfahren">
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+                <button className="rounded border border-linie p-1.5 disabled:opacity-30" disabled={i === liste.length - 1} onClick={() => verschieben(liste, i, 1)} title="später anfahren">
+                  <ArrowDown className="h-4 w-4" />
+                </button>
+                <input
+                  type="date"
+                  value={e.datum}
+                  min={`${saison}-01-01`}
+                  max={`${saison}-12-31`}
+                  onChange={(ev) => ev.target.value && aendern(e, { datum: ev.target.value, reihenfolge: 999 })}
+                  className="w-36 py-1 text-xs"
+                  title="anderer Tag"
+                />
+                <button className="rounded border border-linie p-1.5 text-neutral-500" onClick={() => entfernen(e)} title="aus dem Plan nehmen">
+                  <X className="h-4 w-4" />
+                </button>
+              </span>
+            </div>
+          )
+        )}
+        {vermieterFeld(e)}
+      </li>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <VertriebTabs />
+      <PageHeader
+        icon={Tent}
+        titel={`Hütten ${saison}`}
+        beschreibung="Auf- und Abbau der Verkaufshütten: Stände auf Tage legen, Reihenfolge festlegen, vor Ort erledigt melden (Aufbau mit Foto)."
+        aktionen={
+          <select
+            value={saison}
+            onChange={(e) => {
+              setMontag(null);
+              setSaison(Number(e.target.value));
+            }}
+          >
+            {[planungsSaison() - 1, planungsSaison(), planungsSaison() + 1].map((j) => (
+              <option key={j} value={j}>
+                Saison {j}
+              </option>
+            ))}
+          </select>
+        }
+      />
+      {fehler && <p className="text-sm text-beere-600">{fehler}</p>}
+      {meldung && <p className="text-sm text-emerald-700">{meldung}</p>}
+
+      <div className="flex flex-wrap gap-3 text-sm">
+        <span className="badge-neutral">
+          Aufbau: {zahlen.aufbau.erledigt} von {zahlen.aufbau.geplant} erledigt · {zahlen.aktiv - zahlen.aufbau.geplant} noch nicht eingeplant
+        </span>
+        <span className="badge-neutral">
+          Abbau: {zahlen.abbau.erledigt} von {zahlen.abbau.geplant} erledigt · {zahlen.aktiv - zahlen.abbau.geplant} noch nicht eingeplant
+        </span>
+      </div>
+
+      {/* Einplanen */}
+      {darfPflegen && (
+        <details className="rounded border border-linie bg-white p-3" open={!loading && einsaetze.length === 0}>
+          <summary className="cursor-pointer text-sm font-semibold text-emerald-900">Stände einplanen</summary>
+          <div className="mt-3 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              {(["aufbau", "abbau"] as VtHuetteArt[]).map((a) => (
+                <button
+                  key={a}
+                  className={`rounded border px-3 py-1.5 ${art === a ? "border-emerald-600 bg-emerald-50 font-medium" : "border-linie"}`}
+                  onClick={() => {
+                    setArt(a);
+                    setGewaehlt(new Set());
+                  }}
+                >
+                  {ART_LABEL[a]}
+                </button>
+              ))}
+              <input placeholder="Stand suchen …" value={suche} onChange={(e) => setSuche(e.target.value)} className="w-44" />
+              <button className="text-xs underline" onClick={() => setGewaehlt(new Set(offen.map((s) => s.id)))}>
+                alle wählen
+              </button>
+              {gewaehlt.size > 0 && (
+                <button className="text-xs underline" onClick={() => setGewaehlt(new Set())}>
+                  keine
+                </button>
+              )}
+            </div>
+            <ul className="max-h-72 overflow-y-auto rounded border border-linie">
+              {offen.map((s) => {
+                const ss = saisonVon.get(s.id);
+                return (
+                  <li key={s.id} className="border-b border-linie last:border-b-0">
+                    <label className="flex cursor-pointer items-center gap-2 px-2 py-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5"
+                        checked={gewaehlt.has(s.id)}
+                        onChange={(e) =>
+                          setGewaehlt((alt) => {
+                            const n = new Set(alt);
+                            if (e.target.checked) n.add(s.id);
+                            else n.delete(s.id);
+                            return n;
+                          })
+                        }
+                      />
+                      <span className="min-w-0 flex-1">
+                        {s.nummer} {s.name}
+                        {s.adresse && <span className="block truncate text-xs text-neutral-500">{s.adresse}</span>}
+                      </span>
+                      {art === "aufbau" && ss?.eroeffnung && <span className="shrink-0 text-xs text-neutral-500">öffnet {datumKurz(ss.eroeffnung)}</span>}
+                      {art === "abbau" && ss?.schluss && <span className="shrink-0 text-xs text-neutral-500">schließt {datumKurz(ss.schluss)}</span>}
+                    </label>
+                  </li>
+                );
+              })}
+              {offen.length === 0 && <li className="px-2 py-3 text-sm text-neutral-500">Alle Stände sind für den {ART_LABEL[art]} eingeplant.</li>}
+            </ul>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <select value={zielTag} onChange={(e) => setZielTag(e.target.value)}>
+                {tage.map((t) => (
+                  <option key={t.datum} value={t.datum}>
+                    {t.lang} {datumKurz(t.datum)}
+                  </option>
+                ))}
+              </select>
+              <button className="btn" disabled={!gewaehlt.size || arbeitet} onClick={aufTagLegen}>
+                {gewaehlt.size} × {ART_LABEL[art]} auf diesen Tag legen
+              </button>
+            </div>
+          </div>
+        </details>
+      )}
+
+      {/* Woche */}
+      {montag && (
+        <div className="flex items-center gap-2 text-sm">
+          <button className="rounded border border-linie p-1.5" onClick={() => setMontag(datumPlusTageIso(montag, -7))} title="Woche zurück">
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <span className="font-semibold">
+            KW {kalenderwoche(montag)} · {datumKurz(montag)}–{datumKurz(datumPlusTageIso(montag, 6))}
+          </span>
+          <button className="rounded border border-linie p-1.5" onClick={() => setMontag(datumPlusTageIso(montag, 7))} title="Woche vor">
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          <button className="btn-secondary px-2 py-1 text-xs" onClick={() => setMontag(montagVon(heuteIso()))}>
+            heute
+          </button>
+        </div>
+      )}
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {tage.map((t) => {
+          const liste = jeTag.get(t.datum) ?? [];
+          const route = routeVon(liste);
+          const link = mapsLink(liste);
+          const heute = t.datum === heuteIso();
+          return (
+            <section key={t.datum} className={`flex flex-col gap-2 rounded border p-2 ${heute ? "border-emerald-500" : "border-linie"} ${liste.length ? "bg-sand" : "bg-neutral-50"}`}>
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-sm font-semibold">
+                  {t.lang} {datumKurz(t.datum)}
+                  {heute && <span className="ml-1 text-xs font-normal text-emerald-700">heute</span>}
+                </h3>
+                <span className="ml-auto text-xs text-neutral-500">{liste.length ? `${liste.length} Stände` : "frei"}</span>
+              </div>
+              {liste.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-600">
+                  {route ? (
+                    <span>
+                      Hof → letzter Stand: <b>{kmText(route.meter)}</b> · <b>{minutenText(route.sekunden)}</b>
+                    </span>
+                  ) : hof ? (
+                    <span className="text-neutral-400">Route wird berechnet …</span>
+                  ) : null}
+                  {link && (
+                    <a href={link} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-emerald-700 underline">
+                      <Navigation className="h-3.5 w-3.5" /> Navigation
+                    </a>
+                  )}
+                </div>
+              )}
+              <ul className="flex flex-col gap-2">{liste.map((e, i) => eintrag(e, liste, i))}</ul>
+            </section>
+          );
+        })}
+      </div>
+
+      {/* Vermieter */}
+      {nichtInformiert.length > 0 && (
+        <section className="rounded border border-linie bg-white p-3">
+          <h3 className="mb-2 text-sm font-semibold text-emerald-900">Vermieter noch zu informieren ({nichtInformiert.length})</h3>
+          <ul className="flex flex-col gap-1 text-sm">
+            {nichtInformiert.map((e) => {
+              const s = standById.get(e.stand_id);
+              return (
+                <li key={e.id} className="flex flex-wrap items-center gap-2">
+                  <span className="w-24 shrink-0 tabular-nums text-neutral-600">
+                    {WOCHENTAGE[(new Date(`${e.datum}T12:00:00Z`).getUTCDay() + 6) % 7].kurz} {datumKurz(e.datum)}
+                  </span>
+                  <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${ART_STIL[e.art]}`}>{ART_LABEL[e.art]}</span>
+                  <span className="min-w-[9rem] flex-1">{s ? `${s.nummer} ${s.name}` : `#${e.stand_id}`}</span>
+                  {vermieterFeld(e)}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      <input
+        ref={fotoInput}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(ev) => {
+          const datei = ev.target.files?.[0];
+          const e = fotoFuer.current;
+          if (datei && e) erledigt(e, datei);
+        }}
+      />
+      {grossFoto && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4" onClick={() => setGrossFoto(null)}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={grossFoto} alt="Foto der Hütte" className="max-h-full max-w-full rounded" />
+        </div>
+      )}
+    </div>
+  );
+}

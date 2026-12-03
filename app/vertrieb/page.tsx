@@ -9,15 +9,16 @@
 
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Store } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { useProfile } from "@/lib/useProfile";
-import { darf } from "@/lib/rollen";
+import { darf, vertriebStartseite } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
-import type { VtHalbtag, VtStand, VtStandSaison, VtStandZeit, VtTour, VtTourStand } from "@/lib/types";
+import type { VtHalbtag, VtHuetteEinsatz, VtStand, VtStandSaison, VtStandZeit, VtTour, VtTourStand } from "@/lib/types";
 import { datumKurz } from "@/lib/tagesplan";
 import {
   HALBTAGE,
@@ -122,6 +123,30 @@ export default function VertriebStaendePage() {
   const [standSaison, setStandSaison] = useState<VtStandSaison[]>([]);
   const saison = planungsSaison();
   // Spalte "geöffnet": ab–bis der Planungssaison; ohne Eintrag = ganze Saison
+  // Paket 6: Stand der Hütte (geplant / steht / abgebaut) für die Vermieter-Info
+  const huetteZelle = (standId: number) => {
+    const auf = huetten.find((h) => h.stand_id === standId && h.art === "aufbau");
+    const ab = huetten.find((h) => h.stand_id === standId && h.art === "abbau");
+    const kurz = (iso: string) => datumKurz(iso.slice(0, 10));
+    const zeile = (h: VtHuetteEinsatz | undefined, text: [string, string]) =>
+      h ? (
+        <div className={h.erledigt_am ? "text-emerald-700" : "text-neutral-600"}>
+          {h.erledigt_am ? `${text[1]} ${kurz(h.erledigt_am)}` : `${text[0]} ${kurz(h.datum)}`}
+          {h.vermieter_informiert_am ? <span title="Vermieter informiert"> ✉</span> : !h.erledigt_am ? <span className="text-amber-700" title="Vermieter noch nicht informiert"> ✉?</span> : null}
+        </div>
+      ) : null;
+    if (!auf && !ab) return <span className="text-neutral-400">—</span>;
+    return (
+      <Link href="/vertrieb/huetten" className="block hover:underline">
+        {ab?.erledigt_am ? zeile(ab, ["Abbau", "abgebaut"]) : (
+          <>
+            {zeile(auf, ["Aufbau", "steht seit"])}
+            {zeile(ab, ["Abbau", "abgebaut"])}
+          </>
+        )}
+      </Link>
+    );
+  };
   const geoeffnetZelle = (standId: number) => {
     const ss = standSaison.find((x) => x.stand_id === standId && x.saison_jahr === saison);
     if (!ss || (!ss.eroeffnung && !ss.schluss)) return <span className="text-neutral-400">ganze Saison</span>;
@@ -142,17 +167,27 @@ export default function VertriebStaendePage() {
   // Paket 4: Firmenhandys (nur Nummer + Stand, über vt_firmenhandys)
   const [handys, setHandys] = useState<Handy[]>([]);
   const [abSync, setAbSync] = useState<string | null>(null);
+  // Paket 6: Hütten Auf-/Abbau der Planungs-Saison
+  const [huetten, setHuetten] = useState<VtHuetteEinsatz[]>([]);
+  const router = useRouter();
+  // Nur Hütten-Recht (Logistik): direkt zur Hütten-Seite
+  useEffect(() => {
+    const ziel = vertriebStartseite(profile);
+    if (ziel) router.replace(ziel.href);
+  }, [profile, router]);
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
-    const [s, z, t, ts, ss, fh] = await Promise.all([
+    const [s, z, t, ts, ss, fh, hu] = await Promise.all([
       sb.from("vt_stand").select("*").order("nummer"),
       ladeAlleMitFehler<VtStandZeit>((von, bis) => sb.from("vt_stand_zeit").select("*").order("id").range(von, bis)),
       sb.from("vt_tour").select("*").order("nummer"),
       sb.from("vt_tour_stand").select("*"),
       sb.from("vt_stand_saison").select("*").eq("saison_jahr", planungsSaison()),
       sb.rpc("vt_firmenhandys"),
+      sb.from("vt_huette_einsatz").select("*").eq("saison_jahr", planungsSaison()),
     ]);
+    setHuetten(hu.error ? [] : ((hu.data as VtHuetteEinsatz[]) ?? []));
     setHandys(fh.error ? [] : ((fh.data as Handy[]) ?? []));
     const err = s.error ?? z.error ?? t.error ?? ts.error;
     setFehler(err ? err.message : null);
@@ -599,6 +634,7 @@ export default function VertriebStaendePage() {
                 <th>Tour So</th>
                 <th title={`Saison ${saison}: geöffnet ab / bis (leer = ganze Saison)`}>geöffnet {saison}</th>
                 <th title="Minuten zum Aus- und Einladen an diesem Halt">Ausladen</th>
+                <th title={`Hütte ${saison}: Aufbau / Abbau`}>Hütte</th>
                 <th>Telefon</th>
                 {WOCHENTAGE.map((t) => (
                   <th key={t.nr} className="text-center">
@@ -636,6 +672,7 @@ export default function VertriebStaendePage() {
                       <td className="whitespace-nowrap">{tourZelle("SO")}</td>
                       <td className="whitespace-nowrap text-xs">{geoeffnetZelle(s.id)}</td>
                       <td className="whitespace-nowrap text-xs tabular-nums">{s.ausladen_min ?? 15} min</td>
+                      <td className="whitespace-nowrap text-xs">{huetteZelle(s.id)}</td>
                       <td className="whitespace-nowrap text-xs">
                         {(() => {
                           const h = handys.find((x) => x.stand_id === s.id);

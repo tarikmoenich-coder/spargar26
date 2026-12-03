@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
+import { useProfile } from "@/lib/useProfile";
+import { darf } from "@/lib/rollen";
 
 // Vertriebsplanung (docs/vertriebsplanung-plan.md). Gleiches Reiter-Muster
 // wie FahrzeugeTabs.
@@ -14,10 +16,16 @@ const tabs = [
   { href: "/vertrieb/grundplan", label: "Grundplan" },
   { href: "/vertrieb/woche", label: "Woche" },
   { href: "/vertrieb/druck/tag", label: "Tagesplan" },
+  { href: "/vertrieb/huetten", label: "Hütten", recht: "vertrieb.huetten:L" },
+  { href: "/vertrieb/kontrollen", label: "Kontrollen", recht: "vertrieb.kontrolle:L" },
 ];
 
 export default function VertriebTabs() {
   const pathname = usePathname();
+  const { profile } = useProfile();
+  // Ohne Vertriebsplanung (Logistik, Kontrolleure): nur die eigenen Reiter
+  const planung = !profile || darf(profile, "vertrieb.planung:L");
+  const sichtbar = tabs.filter((t) => planung || ("recht" in t && !!t.recht && darf(profile, t.recht)));
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -40,7 +48,7 @@ export default function VertriebTabs() {
       ref={ref}
       className="sticky top-14 z-40 -mt-6 flex gap-4 overflow-x-auto border-b border-linie bg-sand [scrollbar-width:thin] sm:flex-wrap sm:overflow-visible print:hidden"
     >
-      {tabs.map((tab) => {
+      {sichtbar.map((tab) => {
         const aktiv = tab.exakt
           ? pathname === tab.href || (tab.href === "/vertrieb" && pathname === "/vertrieb/import")
           : pathname === tab.href || pathname?.startsWith(`${tab.href}/`);
