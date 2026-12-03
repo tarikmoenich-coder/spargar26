@@ -100,17 +100,17 @@ as $$
    limit 1
 $$;
 
--- 5) Fotos ------------------------------------------------------------------------------
+-- 5) Fotos (nur Ordner huetten/ - Kontrollfotos regelt Migration 2026-12-03d) ------------------------------------------------------------------------------
 insert into storage.buckets (id, name, public)
 values ('vertrieb-fotos', 'vertrieb-fotos', false)
 on conflict (id) do nothing;
 
 drop policy if exists "vertrieb_fotos_lesen" on storage.objects;
 create policy "vertrieb_fotos_lesen" on storage.objects for select to authenticated
-  using (bucket_id = 'vertrieb-fotos' and (select public.vt_huetten_darf(false)));
+  using (bucket_id = 'vertrieb-fotos' and name like 'huetten/%' and (select public.vt_huetten_darf(false)));
 drop policy if exists "vertrieb_fotos_hochladen" on storage.objects;
 create policy "vertrieb_fotos_hochladen" on storage.objects for insert to authenticated
-  with check (bucket_id = 'vertrieb-fotos' and (select public.vt_huetten_darf(true)));
+  with check (bucket_id = 'vertrieb-fotos' and name like 'huetten/%' and (select public.vt_huetten_darf(true)));
 drop policy if exists "vertrieb_fotos_loeschen" on storage.objects;
 create policy "vertrieb_fotos_loeschen" on storage.objects for delete to authenticated
-  using (bucket_id = 'vertrieb-fotos' and (select public.vt_huetten_darf(true)));
+  using (bucket_id = 'vertrieb-fotos' and name like 'huetten/%' and (select public.vt_huetten_darf(true)));
