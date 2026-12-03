@@ -2626,6 +2626,8 @@ export interface VtStand {
   radius_m: number;
   aktiv: boolean;
   notiz: string | null;
+  // Minuten zum Aus-/Einladen an diesem Halt (Migration 2026-12-03, Start 15)
+  ausladen_min: number;
 }
 
 // Zeile vorhanden = an diesem Halbtag geöffnet. wochentag ISO 1=Mo..7=So.

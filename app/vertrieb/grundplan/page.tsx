@@ -52,7 +52,7 @@ import {
 import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { saisonText } from "@/lib/tagesplan";
 import { sucheNormal } from "@/lib/suche";
-import { HALT_MINUTEN, ankunftZeiten, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
+import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
 
 type Person = { id: string; personal_nr: string; name: string; vorname: string; fuehrerschein_b: boolean | null; geschlecht: "M" | "F" | null };
 type Feld = { stand_id: number; wochentag: number; halbtag: VtHalbtag };
@@ -253,7 +253,7 @@ export default function VertriebGrundplanPage() {
     if (!t) return null;
     const halte = tourStaende.filter((x) => x.tour_id === t.id).sort((a, b) => a.reihenfolge - b.reihenfolge);
     const route = routen.get(t.id) ?? null;
-    const ankunft = ankunftZeiten(t.abfahrt, route, halte.length);
+    const ankunft = ankunftZeiten(t.abfahrt, route, halte.map((h) => ausladenMin(staende.find((x) => x.id === h.stand_id))));
     const zuSpaet = halte.filter((h, i) => {
       const o = fruehesteOeffnung(zeiten, h.stand_id, t.tagesart);
       return !!(o && ankunft[i] && ankunft[i]! > o);
@@ -269,11 +269,11 @@ export default function VertriebGrundplanPage() {
     const m = new Map<number, string>();
     for (const t of touren.filter((x) => x.tagesart === "MO_SA")) {
       const halte = tourStaende.filter((x) => x.tour_id === t.id).sort((a, b) => a.reihenfolge - b.reihenfolge);
-      const an = ankunftZeiten(t.abfahrt, routen.get(t.id) ?? null, halte.length);
+      const an = ankunftZeiten(t.abfahrt, routen.get(t.id) ?? null, halte.map((h) => ausladenMin(staende.find((x) => x.id === h.stand_id))));
       halte.forEach((h, i) => an[i] && m.set(h.stand_id, an[i]!));
     }
     return m;
-  }, [touren, tourStaende, routen]);
+  }, [touren, tourStaende, routen, staende]);
 
   const tourenMit: TourMitStaenden[] = useMemo(
     () =>
@@ -1154,7 +1154,7 @@ export default function VertriebGrundplanPage() {
                             {ri.zuSpaet.length > 0 && (
                               <span
                                 className="ml-2 font-semibold text-amber-700"
-                                title={`Fahrzeit laut Straßenroute + ${HALT_MINUTEN} min je Halt`}
+                                title="Fahrzeit laut Straßenroute + Ausladezeit je Halt"
                               >
                                 ⚠ nach Öffnung an: {ri.zuSpaet.map((h) => staende.find((x) => x.id === h.stand_id)?.name ?? "?").join(", ")}
                               </span>
@@ -1233,7 +1233,7 @@ export default function VertriebGrundplanPage() {
                                     return (
                                       <span
                                         className={`text-[11px] tabular-nums ${spaet ? "font-semibold text-amber-700" : "text-neutral-500"}`}
-                                        title={`${an ? `Ankunft laut Straßenroute (Abfahrt + Fahrzeit + ${HALT_MINUTEN} min je Halt)` : ""}${an && oe ? ", " : ""}${oe ? "früheste Öffnung Mo–Sa laut Stammdaten" : ""}`}
+                                        title={`${an ? `Ankunft laut Straßenroute (Abfahrt + Fahrzeit + Ausladezeit der vorherigen Halte)` : ""}${an && oe ? ", " : ""}${oe ? "früheste Öffnung Mo–Sa laut Stammdaten" : ""}`}
                                       >
                                         {an && `an ${zeitKurz(an)}`}
                                         {an && oe && " · "}
