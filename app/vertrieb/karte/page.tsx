@@ -76,6 +76,8 @@ export default function VertriebKartePage() {
   const [tourStaende, setTourStaende] = useState<VtTourStand[]>([]);
   const [zeiten, setZeiten] = useState<VtStandZeit[]>([]);
   const [grundplan, setGrundplan] = useState<VtGrundplan[]>([]);
+  // Paket 6: Foto der stehenden Hütte je Stand (signierter Link) + Datum
+  const [huetteFoto, setHuetteFoto] = useState<Map<number, { url: string | null; am: string }>>(new Map());
   const [namen, setNamen] = useState<Map<string, string>>(new Map());
   const [tourenAn, setTourenAn] = useState(false);
   const [tagesart, setTagesart] = useState<VtTagesart>("MO_SA");
@@ -118,6 +120,16 @@ export default function VertriebKartePage() {
         m.set(e.id, `${e.vorname ? `${e.vorname} ` : ""}${e.name}`);
     }
     setNamen(m);
+    const hu = await sb.from("vt_huette_einsatz").select("stand_id, art, erledigt_am, foto_pfad").eq("saison_jahr", saison).not("erledigt_am", "is", null);
+    const steht = ((hu.data as { stand_id: number; art: string; erledigt_am: string; foto_pfad: string | null }[] | null) ?? []).filter((x) => x.art === "aufbau");
+    const abgebaut = new Set(((hu.data as { stand_id: number; art: string }[] | null) ?? []).filter((x) => x.art === "abbau").map((x) => x.stand_id));
+    const pfade = steht.map((x) => x.foto_pfad).filter((x): x is string => !!x);
+    const urls = new Map<string, string>();
+    if (pfade.length) {
+      const { data } = await sb.storage.from("vertrieb-fotos").createSignedUrls(pfade, 3600);
+      for (const d of data ?? []) if (d.path && d.signedUrl) urls.set(d.path, d.signedUrl);
+    }
+    setHuetteFoto(new Map(steht.filter((x) => !abgebaut.has(x.stand_id)).map((x) => [x.stand_id, { url: x.foto_pfad ? urls.get(x.foto_pfad) ?? null : null, am: x.erledigt_am }])));
   }, [saison]);
 
   useEffect(() => {
@@ -316,9 +328,14 @@ export default function VertriebKartePage() {
           st.lat !== null ? `Standzone ${st.radius_m} m` : "keine Position"
         }</div>`
       );
+      const hf = huetteFoto.get(standId);
+      if (hf) {
+        zeilen.push(`<div style="margin-top:4px;color:#047857">Hütte steht seit ${new Date(hf.am).toLocaleDateString("de-DE")}</div>`);
+        if (hf.url && /^https:\/\//.test(hf.url)) zeilen.push(`<img src="${esc(hf.url)}" alt="Hütte" style="margin-top:4px;width:180px;max-height:140px;object-fit:cover;border-radius:4px">`);
+      }
       return `<div style="font:400 12px/1.45 system-ui">${zeilen.join("")}</div>`;
     },
-    [standById, zeitenJeStand, tourVonStand, touren, eintraegeVon, grundplanJeStand, namen, saison]
+    [standById, zeitenJeStand, tourVonStand, touren, eintraegeVon, grundplanJeStand, namen, saison, huetteFoto]
   );
 
   const auswahl = staende.find((s) => s.id === auswahlId) ?? null;

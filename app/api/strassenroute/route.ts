@@ -21,7 +21,7 @@ export interface StrassenrouteAntwort {
 const cache = new Map<string, StrassenrouteAntwort>();
 
 export async function POST(request: Request) {
-  const verweigert = await apiRechtPruefen(request, ["vertrieb.planung:L", "vertrieb.planung:S"]);
+  const verweigert = await apiRechtPruefen(request, ["vertrieb.planung:L", "vertrieb.planung:S", "vertrieb.huetten:L"]);
   if (verweigert) return verweigert;
   if (!OSRM_URL || !OSRM_TOKEN) return Response.json({ error: "Routenserver nicht eingerichtet." }, { status: 503 });
 

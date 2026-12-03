@@ -2754,6 +2754,23 @@ export interface VtGrundplan {
   ab_datum?: string | null;
 }
 
+// Vertrieb Paket 6 (migration_2026-12-03c): Hütten Auf- und Abbau je Stand + Saison
+export type VtHuetteArt = "aufbau" | "abbau";
+export interface VtHuetteEinsatz {
+  id: number;
+  stand_id: number;
+  saison_jahr: number;
+  art: VtHuetteArt;
+  datum: string;
+  reihenfolge: number;
+  erledigt_am: string | null;
+  erledigt_von: string | null;
+  foto_pfad: string | null;
+  notiz: string | null;
+  vermieter_informiert_am: string | null;
+  vermieter_informiert_von: string | null;
+}
+
 // Grundplan "gültig ab" (migration_2026-12-03b): ab Datum andere Person
 // (employee_id null = ab da unbesetzt). Gilt bis zum nächsten Wechsel.
 export interface VtGrundplanWechsel {

@@ -191,7 +191,7 @@ export const MENUE_RECHTE: Record<string, string[]> = {
   "/erntewirtschaft/ausweise": modul("ernte.ausweise"),
   "/erntewirtschaft/stammdaten": modul("ernte.maschinen", "ernte.waagen"),
   "/wetter": modul("wetter"),
-  "/vertrieb": modul("vertrieb.planung"),
+  "/vertrieb": modul("vertrieb.planung", "vertrieb.huetten"),
   "/kasse": modul("kasse.buecher", "kasse.pruefung"),
   "/management": modul("controlling"),
   "/aenderungsprotokoll": modul("sonder.protokoll"),
@@ -227,7 +227,7 @@ export function darfMenue(profile: ProfilLike, href: string): boolean {
       return istAdmin(profile);
     case "/vertrieb":
       // Vertriebsplanung gibt es nur im Bereich Vertrieb
-      return bereicheFuer(profile, "vertrieb.planung:L").includes("VT");
+      return bereicheFuer(profile, "vertrieb.planung:L").includes("VT") || bereicheFuer(profile, "vertrieb.huetten:L").includes("VT");
     case "/einstellungen":
       return istAdmin(profile) || darf(profile, "einstellungen.grund:S", "erfassung.gruppen:S");
   }
@@ -240,5 +240,6 @@ export function ersteSeite(profile: ProfilLike): { href: string; text: string } 
   if (nurHausmeisterSicht(profile)) return { href: "/unterkunft/reparaturen", text: "Zu den Reparaturen" };
   if (darf(profile, "erfassung.stunden:L")) return { href: "/erfassung", text: "Zur Stundenerfassung" };
   if (darf(profile, "sonder.waage_kiosk:S")) return { href: "/erntewirtschaft/waage/kiosk", text: "Zum Waagen-Kiosk" };
+  if (darf(profile, "vertrieb.huetten:L") && !darf(profile, "vertrieb.planung:L")) return { href: "/vertrieb/huetten", text: "Zu den Hütten" };
   return null;
 }
