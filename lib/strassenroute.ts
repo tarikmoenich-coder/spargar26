@@ -1,0 +1,83 @@
+"use client";
+
+// Straßenrouten der Vertriebs-Touren (Paket 5): Hof als Startpunkt + Abfrage
+// über die eigene API-Route app/api/strassenroute (OSRM auf dem Hetzner-
+// Server). Gibt null zurück, wenn kein Routenserver erreichbar ist - dann
+// zeichnen die Seiten wie bisher Luftlinie.
+
+import { apiFetch } from "@/lib/apiFetch";
+import { getSupabaseClient } from "@/lib/supabase/client";
+import type { StrassenrouteAntwort } from "@/app/api/strassenroute/route";
+
+export type Strassenroute = StrassenrouteAntwort;
+export type LngLat = [number, number];
+
+// Traccar-WKT ("CIRCLE (lat lon, r)" / "POLYGON ((lat lon, lat lon, ...))")
+// -> Mittelpunkt als [lng, lat]
+export function hofAusArea(area: string | null | undefined): LngLat | null {
+  if (!area) return null;
+  const z = (area.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+  if (/^\s*CIRCLE/i.test(area)) return z.length >= 2 ? [z[1], z[0]] : null;
+  const paare: [number, number][] = [];
+  for (let i = 0; i + 1 < z.length; i += 2) paare.push([z[i], z[i + 1]]);
+  if (!paare.length) return null;
+  const lat = paare.reduce((s, p) => s + p[0], 0) / paare.length;
+  const lng = paare.reduce((s, p) => s + p[1], 0) / paare.length;
+  return [lng, lat];
+}
+
+let hofPromise: Promise<LngLat | null> | null = null;
+export function hofHolen(): Promise<LngLat | null> {
+  hofPromise ??= (async () => {
+    const { data, error } = await getSupabaseClient().rpc("vt_hof_area");
+    return error ? null : hofAusArea(data as string | null);
+  })();
+  return hofPromise;
+}
+
+const cache = new Map<string, Promise<Strassenroute | null>>();
+export const routenSchluessel = (punkte: LngLat[]) => punkte.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";");
+
+export function strassenrouteHolen(punkte: LngLat[]): Promise<Strassenroute | null> {
+  if (punkte.length < 2) return Promise.resolve(null);
+  const key = routenSchluessel(punkte);
+  let p = cache.get(key);
+  if (!p) {
+    p = apiFetch("/api/strassenroute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ punkte }),
+    })
+      .then((r) => (r.ok ? (r.json() as Promise<Strassenroute>) : null))
+      .catch(() => null);
+    // Fehler nicht dauerhaft merken - beim nächsten Mal neu versuchen
+    p.then((r) => {
+      if (!r) cache.delete(key);
+    });
+    cache.set(key, p);
+  }
+  return p;
+}
+
+export const kmText = (meter: number) => `${(meter / 1000).toLocaleString("de-DE", { maximumFractionDigits: meter < 10000 ? 1 : 0 })} km`;
+export function minutenText(sekunden: number): string {
+  const m = Math.round(sekunden / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+// Haltezeit je Halt (Verkäufer + Ware absetzen) für die Ankunftszeiten
+export const HALT_MINUTEN = 5;
+
+// Ankunft je Halt: Abfahrt am Hof + Fahrzeit bis dahin + Haltezeit der
+// vorherigen Halte. route.abschnitte[0] = Hof -> 1. Halt.
+// Ergebnis "HH:MM" je Halt (oder null ohne Abfahrt/Route).
+export function ankunftZeiten(abfahrt: string | null, route: Strassenroute | null, anzahl: number): (string | null)[] {
+  if (!abfahrt || !route || route.abschnitte.length !== anzahl) return Array(anzahl).fill(null);
+  const [h, m] = abfahrt.split(":").map(Number);
+  let sek = h * 3600 + m * 60;
+  return route.abschnitte.map((a, i) => {
+    sek += a.sekunden + (i > 0 ? HALT_MINUTEN * 60 : 0);
+    const min = Math.round(sek / 60);
+    return `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+  });
+}

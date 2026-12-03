@@ -1,0 +1,10 @@
+[Unit]
+Description=OSRM Kartendaten neu aufbereiten
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/osrm/aktualisieren.sh
+TimeoutStartSec=3h
+Nice=10

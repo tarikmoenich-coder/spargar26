@@ -24,6 +24,7 @@ import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, offenAnTagesart, zeitInput, zeitKurz } from "@/lib/vertrieb";
+import { HALT_MINUTEN, ankunftZeiten, hofHolen, kmText, minutenText, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
 
 type FahrzeugOpt = { id: number; bezeichnung: string; kennzeichen: string | null; aktiv: boolean };
 type Eintrag = { stand_id: number; nur_ware: boolean };
@@ -100,6 +101,37 @@ export default function VertriebTourenPage() {
   const [rueckgaengig, setRueckgaengig] = useState<{ umbau: Umbau; text: string } | null>(null);
   const [dndFehler, setDndFehler] = useState<string | null>(null);
   const [dndLaeuft, setDndLaeuft] = useState(false);
+
+  // Paket 5: Straßenroute je Tour ab Hof -> km, Fahrzeit, Ankunft je Halt
+  const [hof, setHof] = useState<LngLat | null>(null);
+  const [routen, setRouten] = useState<Map<number, Strassenroute | null>>(new Map());
+  useEffect(() => {
+    hofHolen().then(setHof);
+  }, []);
+  useEffect(() => {
+    if (!hof) return;
+    const standPos = new Map(staende.filter((s) => s.lat !== null && s.lng !== null).map((s) => [s.id, [s.lng!, s.lat!] as LngLat]));
+    let abbruch = false;
+    for (const t of touren) {
+      const pts = tourStaende
+        .filter((x) => x.tour_id === t.id)
+        .sort((a, b) => a.reihenfolge - b.reihenfolge)
+        .map((x) => standPos.get(x.stand_id));
+      if (!pts.length || pts.some((p) => !p)) continue; // ohne Position keine Route
+      strassenrouteHolen([hof, ...(pts as LngLat[])]).then((r) => {
+        if (!abbruch) setRouten((alt) => new Map(alt).set(t.id, r));
+      });
+    }
+    return () => {
+      abbruch = true;
+    };
+  }, [hof, touren, tourStaende, staende]);
+  // früheste Öffnung eines Stands an den Tagen der Tagesart
+  const oeffnetUm = (standId: number, tagesart: VtTagesart): string | null => {
+    const tage = TAGESARTEN.find((x) => x.wert === tagesart)!.tage;
+    const v = zeiten.filter((z) => z.stand_id === standId && tage.includes(z.wochentag)).map((z) => z.von.slice(0, 5));
+    return v.length ? v.sort()[0] : null;
+  };
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
@@ -580,6 +612,20 @@ export default function VertriebTourenPage() {
                     .sort((a, b) => a.reihenfolge - b.reihenfolge);
                   const fahrer = fahrerStandId(eintraege);
                   const hinweise = tourHinweise(eintraege, t.tagesart, zeiten, standName);
+                  const ohnePos = eintraege.filter((e) => {
+                    const st = staende.find((x) => x.id === e.stand_id);
+                    return !st || st.lat === null || st.lng === null;
+                  }).length;
+                  const route = ohnePos ? null : routen.get(t.id) ?? null;
+                  const ankunft = ankunftZeiten(t.abfahrt, route, eintraege.length);
+                  const zuSpaet = eintraege.filter((e, i) => {
+                    const o = oeffnetUm(e.stand_id, t.tagesart);
+                    return !!(o && ankunft[i] && ankunft[i]! > o);
+                  });
+                  if (zuSpaet.length)
+                    hinweise.push(
+                      `Ankunft nach Öffnung: ${zuSpaet.map((e) => standName(e.stand_id)).join(", ")} (Fahrzeit laut Straßenroute + ${HALT_MINUTEN} min je Halt).`
+                    );
                   return (
                     <div key={t.id} className={`card flex flex-col gap-2 ${t.aktiv ? "" : "opacity-50"}`}>
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -593,6 +639,13 @@ export default function VertriebTourenPage() {
                             {fahrzeugName(t.fahrzeug_id) ?? "kein Fahrzeug"}
                             {t.abfahrt && ` · Abfahrt ${zeitKurz(t.abfahrt)}`}
                           </div>
+                          {route ? (
+                            <div className="text-xs text-neutral-500">
+                              Hof → Fahrer-Stand: {kmText(route.meter)} · {minutenText(route.sekunden)} Fahrzeit
+                            </div>
+                          ) : ohnePos > 0 && eintraege.length > 0 ? (
+                            <div className="text-xs text-neutral-400">Route: {ohnePos} Stand ohne Position auf der Karte</div>
+                          ) : null}
                         </div>
                         <div className="flex gap-2">
                           <Link
@@ -640,6 +693,17 @@ export default function VertriebTourenPage() {
                             {dndAktiv && <GripVertical className="h-3.5 w-3.5 shrink-0 text-neutral-400" />}
                             <span className="w-5 text-right text-neutral-500">{e.reihenfolge}.</span>
                             <span>{standName(e.stand_id)}</span>
+                            {ankunft[i] && (
+                              <span
+                                className={`text-xs tabular-nums ${
+                                  (oeffnetUm(e.stand_id, t.tagesart) ?? "99") < ankunft[i]! ? "font-semibold text-amber-700" : "text-neutral-500"
+                                }`}
+                                title={`Ankunft laut Straßenroute${oeffnetUm(e.stand_id, t.tagesart) ? `, öffnet ${zeitKurz(oeffnetUm(e.stand_id, t.tagesart))}` : ""}`}
+                              >
+                                an {zeitKurz(ankunft[i])}
+                                {oeffnetUm(e.stand_id, t.tagesart) && ` (öffnet ${zeitKurz(oeffnetUm(e.stand_id, t.tagesart))})`}
+                              </span>
+                            )}
                             {e.nur_ware && <span className="badge-neutral">nur Ware</span>}
                             {fahrer === e.stand_id && (
                               <span className="badge-info">
