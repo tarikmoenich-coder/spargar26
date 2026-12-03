@@ -206,6 +206,8 @@ export const MENUE_RECHTE: Record<string, string[]> = {
     "controlling",
     "ernte.statistik",
     "vertrieb.planung",
+    // Logistik: Startseite mit der Hütten-Woche (Nutzer 2026-12-03)
+    "vertrieb.huetten",
     "sonder.protokoll"
   ),
   "/suche": modul(
