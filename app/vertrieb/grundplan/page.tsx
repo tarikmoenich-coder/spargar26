@@ -63,6 +63,7 @@ type Auswahl =
   | { art: "zeile"; stand_id: number; umfang: Umfang; mitSonntag: boolean; ueberschreiben: boolean; x: number; y: number; h: number };
 
 const LS_SONNTAG = "grundplan.sonntag";
+const LS_TOURENINFO = "grundplan.toureninfo";
 const LS_LEISTE = "grundplan.leiste";
 const DND_TYP = "application/x-spargar-person";
 const DND_STAND = "application/x-spargar-stand";
@@ -118,6 +119,7 @@ export default function VertriebGrundplanPage() {
   const [nurLuecken, setNurLuecken] = useState(false);
   const [nurKonflikte, setNurKonflikte] = useState(false);
   const [zeigeSonntag, setZeigeSonntag] = useState(false);
+  const [toureninfo, setToureninfo] = useState(true);
   const [zu, setZu] = useState<Set<string>>(new Set());
   const sucheRef = useRef<HTMLInputElement>(null);
   // Eigenes Scrollen (nächstes Feld ins Bild holen) soll die Auswahl nicht schließen
@@ -126,6 +128,7 @@ export default function VertriebGrundplanPage() {
   useEffect(() => {
     try {
       setZeigeSonntag(localStorage.getItem(LS_SONNTAG) === "1");
+      setToureninfo(localStorage.getItem(LS_TOURENINFO) !== "0");
       setZeigeLeiste(localStorage.getItem(LS_LEISTE) !== "0");
     } catch {
       /* ohne Speicher: Standard */
@@ -135,6 +138,14 @@ export default function VertriebGrundplanPage() {
     setZeigeLeiste(an);
     try {
       localStorage.setItem(LS_LEISTE, an ? "1" : "0");
+    } catch {
+      /* egal */
+    }
+  }
+  function toureninfoUmschalten(an: boolean) {
+    setToureninfo(an);
+    try {
+      localStorage.setItem(LS_TOURENINFO, an ? "1" : "0");
     } catch {
       /* egal */
     }
@@ -253,6 +264,16 @@ export default function VertriebGrundplanPage() {
     }).length;
     return { abfahrt: t.abfahrt, route, ankunftLetzter: ankunft[ankunft.length - 1] ?? null, zuSpaet, ohnePos };
   };
+  // je Stand (Mo-Sa-Tour): Ankunft laut Straßenroute + früheste Öffnung laut Stammdaten
+  const standAnkunft = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const t of touren.filter((x) => x.tagesart === "MO_SA")) {
+      const halte = tourStaende.filter((x) => x.tour_id === t.id).sort((a, b) => a.reihenfolge - b.reihenfolge);
+      const an = ankunftZeiten(t.abfahrt, routen.get(t.id) ?? null, halte.length);
+      halte.forEach((h, i) => an[i] && m.set(h.stand_id, an[i]!));
+    }
+    return m;
+  }, [touren, tourStaende, routen]);
 
   const tourenMit: TourMitStaenden[] = useMemo(
     () =>
@@ -1028,6 +1049,10 @@ export default function VertriebGrundplanPage() {
           nur mit Konflikten
         </label>
         <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={toureninfo} onChange={(e) => toureninfoUmschalten(e.target.checked)} />
+          Toureninfo ein/aus
+        </label>
+        <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={zeigeSonntag} onChange={(e) => sonntagUmschalten(e.target.checked)} />
           Sonntag zeigen{sonntagOffen ? ` (${sonntagOffen} Stände offen)` : ""}
         </label>
@@ -1117,12 +1142,12 @@ export default function VertriebGrundplanPage() {
                         >
                           {eingeklappt ? <ChevronRight className="h-4 w-4 print:hidden" /> : <ChevronDown className="h-4 w-4 print:hidden" />}
                           {g.titel}
-                          {ri?.abfahrt && <span className="ml-1 font-bold tabular-nums text-red-600">{zeitKurz(ri.abfahrt)}</span>}
+                          {toureninfo && ri?.abfahrt && <span className="ml-1 font-bold tabular-nums text-red-600">{zeitKurz(ri.abfahrt)}</span>}
                           <span className="ml-auto text-xs font-normal text-neutral-500">{g.alle.length} Stände</span>
                         </button>
                       </td>
                       <td colSpan={tage.length * 2} className="border-x-0 border-b border-t-0 bg-sand px-2 text-xs text-neutral-600">
-                        {ri?.route ? (
+                        {!toureninfo ? null : ri?.route ? (
                           <span className="whitespace-nowrap">
                             Strecke Hof → Fahrer-Stand: <b>{kmText(ri.route.meter)}</b> · <b>{minutenText(ri.route.sekunden)}</b> Fahrzeit
                             {ri.ankunftLetzter && <> · Ankunft letzter Halt {zeitKurz(ri.ankunftLetzter)}</>}
@@ -1199,6 +1224,24 @@ export default function VertriebGrundplanPage() {
                                 ) : (
                                   <span className={`truncate ${fahrerMoSa ? "font-semibold" : ""}`}>{s.name}</span>
                                 )}
+                                {toureninfo &&
+                                  (() => {
+                                    const an = standAnkunft.get(s.id);
+                                    const oe = fruehesteOeffnung(zeiten, s.id, "MO_SA");
+                                    if (!an && !oe) return null;
+                                    const spaet = !!(an && oe && an > oe);
+                                    return (
+                                      <span
+                                        className={`text-[11px] tabular-nums ${spaet ? "font-semibold text-amber-700" : "text-neutral-500"}`}
+                                        title={`${an ? `Ankunft laut Straßenroute (Abfahrt + Fahrzeit + ${HALT_MINUTEN} min je Halt)` : ""}${an && oe ? ", " : ""}${oe ? "früheste Öffnung Mo–Sa laut Stammdaten" : ""}`}
+                                      >
+                                        {an && `an ${zeitKurz(an)}`}
+                                        {an && oe && " · "}
+                                        {oe && `öffnet ${zeitKurz(oe)}`}
+                                        {spaet && " ⚠"}
+                                      </span>
+                                    );
+                                  })()}
                                 {fahrerMoSa && (
                                   <span title="Fahrer-Stand: wer hier steht, fährt das Auto der Tour (Führerschein nötig, den ganzen Tag)">
                                     <Car className="h-4 w-4 text-violet-700" />
