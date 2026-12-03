@@ -256,7 +256,7 @@ export default function VertriebStaendePage() {
       if (!res.ok) return setAbSync(`Fehler: ${j.error ?? res.status}`);
       setAbSync(
         `Adressbuch aktualisiert: ${j.staende} Stände, ${j.personen} Verkäufer${j.geloescht ? `, ${j.geloescht} alte Kontakte entfernt` : ""}${
-          j.fehler ? ` · ${j.fehler} Fehler` : ""
+          j.fehler ? ` · ${j.fehler} Fehler${j.fehlerText?.length ? ` (${j.fehlerText.join("; ")})` : ""}` : ""
         }`
       );
     } catch (err) {
