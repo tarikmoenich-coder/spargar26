@@ -14,7 +14,7 @@ import { Store } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { useProfile } from "@/lib/useProfile";
-import { darf } from "@/lib/rollen";
+import { darf, vertriebStartseite } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
@@ -172,7 +172,8 @@ export default function VertriebStaendePage() {
   const router = useRouter();
   // Nur Hütten-Recht (Logistik): direkt zur Hütten-Seite
   useEffect(() => {
-    if (profile && !darf(profile, "vertrieb.planung:L") && darf(profile, "vertrieb.huetten:L")) router.replace("/vertrieb/huetten");
+    const ziel = vertriebStartseite(profile);
+    if (ziel) router.replace(ziel.href);
   }, [profile, router]);
 
   const load = useCallback(async () => {

@@ -610,7 +610,7 @@ export default function VertriebHuettenPage() {
         }}
       />
       {grossFoto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setGrossFoto(null)}>
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4" onClick={() => setGrossFoto(null)}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={grossFoto} alt="Foto der Hütte" className="max-h-full max-w-full rounded" />
         </div>

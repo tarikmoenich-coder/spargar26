@@ -16,15 +16,16 @@ const tabs = [
   { href: "/vertrieb/grundplan", label: "Grundplan" },
   { href: "/vertrieb/woche", label: "Woche" },
   { href: "/vertrieb/druck/tag", label: "Tagesplan" },
-  { href: "/vertrieb/huetten", label: "Hütten", huetten: true },
+  { href: "/vertrieb/huetten", label: "Hütten", recht: "vertrieb.huetten:L" },
+  { href: "/vertrieb/kontrollen", label: "Kontrollen", recht: "vertrieb.kontrolle:L" },
 ];
 
 export default function VertriebTabs() {
   const pathname = usePathname();
   const { profile } = useProfile();
-  // Nur Hütten-Recht (Logistik): nur der Reiter "Hütten"
+  // Ohne Vertriebsplanung (Logistik, Kontrolleure): nur die eigenen Reiter
   const planung = !profile || darf(profile, "vertrieb.planung:L");
-  const sichtbar = tabs.filter((t) => planung || ("huetten" in t && t.huetten));
+  const sichtbar = tabs.filter((t) => planung || ("recht" in t && !!t.recht && darf(profile, t.recht)));
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

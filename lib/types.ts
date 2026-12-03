@@ -2630,6 +2630,8 @@ export interface VtStand {
   notiz: string | null;
   // Minuten zum Aus-/Einladen an diesem Halt (Migration 2026-12-03, Start 15)
   ausladen_min: number;
+  // Kontrolltakt in Tagen (Migration 2026-12-03d), leer = Standard
+  kontroll_tage?: number | null;
 }
 
 // Zeile vorhanden = an diesem Halbtag geöffnet. wochentag ISO 1=Mo..7=So.
@@ -2769,6 +2771,55 @@ export interface VtHuetteEinsatz {
   notiz: string | null;
   vermieter_informiert_am: string | null;
   vermieter_informiert_von: string | null;
+}
+
+// Vertrieb Paket 7 (migration_2026-12-03d): Standkontrollen
+export interface VtKontrollPunkt {
+  id: string;
+  bereich: string;
+  text: string;
+  typ: string; // bisher "ok_mangel"
+  hinweis?: string;
+}
+export interface VtKontrolleVorlage {
+  id: number;
+  version: number;
+  titel: string;
+  punkte: VtKontrollPunkt[];
+  aktiv: boolean;
+  entwurf: boolean;
+}
+export type VtKontrollWert = "ok" | "mangel" | "na";
+export interface VtKontrollAntwort {
+  wert: VtKontrollWert;
+  notiz?: string | null;
+  foto_pfad?: string | null;
+}
+export interface VtKontrolle {
+  id: number;
+  stand_id: number;
+  vorlage_id: number;
+  kontrolliert_am: string;
+  kontrolleur_id: string | null;
+  antworten: Record<string, VtKontrollAntwort>;
+  alles_ok: boolean;
+  notiz: string | null;
+  lat: number | null;
+  lng: number | null;
+}
+export interface VtStandMangel {
+  id: number;
+  stand_id: number;
+  kontrolle_id: number | null;
+  punkt_id: string | null;
+  beschreibung: string;
+  foto_pfad: string | null;
+  gemeldet_am: string;
+  gemeldet_von: string | null;
+  status: "offen" | "erledigt";
+  erledigt_am: string | null;
+  erledigt_von: string | null;
+  erledigt_notiz: string | null;
 }
 
 // Grundplan "gültig ab" (migration_2026-12-03b): ab Datum andere Person
