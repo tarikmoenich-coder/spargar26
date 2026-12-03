@@ -67,13 +67,13 @@ function basisUrl(): string {
 }
 
 // Vorhandene Kontakte (Dateinamen) dieses Adressbuchs
-async function vorhandene(auth: string): Promise<string[] | null> {
+async function vorhandene(auth: string): Promise<string[] | string> {
   const res = await fetch(basisUrl(), {
     method: "PROPFIND",
     headers: { Authorization: auth, Depth: "1", "Content-Type": "application/xml; charset=utf-8" },
     body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>',
   });
-  if (!res.ok) return null;
+  if (!res.ok) return `Liste HTTP ${res.status}`;
   const xml = await res.text();
   const namen: string[] = [];
   for (const m of xml.matchAll(/<(?:[a-zA-Z0-9]+:)?href>([^<]+)<\/(?:[a-zA-Z0-9]+:)?href>/g)) {
@@ -131,7 +131,7 @@ export async function POST(request: Request) {
             headers: { Authorization: auth, "Content-Type": "text/vcard; charset=utf-8" },
             body: k.inhalt,
           });
-          return r.ok ? null : `HTTP ${r.status}`;
+          return r.ok ? null : `Schreiben HTTP ${r.status}`;
         } catch (e) {
           return e instanceof Error ? e.message : "Fehler";
         }
@@ -148,9 +148,9 @@ export async function POST(request: Request) {
   let geloescht = 0;
   const soll = new Set(karten.map((k) => `${k.uid}.vcf`));
   const da = await vorhandene(auth);
-  if (da === null) {
+  if (typeof da === "string") {
     fehler++;
-    erster.push("Liste der vorhandenen Kontakte nicht lesbar - alte Kontakte nicht entfernt");
+    erster.push(`${da} - alte Kontakte nicht entfernt`);
   } else {
     for (const datei of da) {
       if (!datei.startsWith(PRAEFIX) || soll.has(datei)) continue;
