@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase/client";
+import { zusagenExportieren } from "@/lib/zusagenExport";
 import { useProfile } from "@/lib/useProfile";
 import { personalNrFuerBereich, useBereiche } from "@/lib/useBereiche";
 import { firmaKurz, standardFirma } from "@/lib/firmen";
@@ -47,7 +48,7 @@ import PersonalplanungZeitstrahl from "@/components/PersonalplanungZeitstrahl";
 import PersonalTabs from "@/components/PersonalTabs";
 import PageHeader from "@/components/PageHeader";
 import DokumentKameraAufnahme from "@/components/DokumentKameraAufnahme";
-import { CalendarRange, Pencil, Trash2 } from "lucide-react";
+import { CalendarRange, Download, Pencil, Trash2 } from "lucide-react";
 
 import { darf } from "@/lib/rollen";
 import { leistungLaden, type LeistungSaison } from "@/lib/leistung";
@@ -1943,6 +1944,19 @@ export default function PersonalplanungPage() {
                   }
                 >
                   Anreise für alle setzen
+                </button>
+              )}
+              {g.key !== "__ohne__" && (
+                <button
+                  type="button"
+                  className="btn-secondary inline-flex items-center gap-1 text-xs"
+                  onClick={() => {
+                    if (zusagenExportieren(kandidaten, g.key, saisonJahr) === 0)
+                      window.alert(`Für ${g.anzeige} gibt es noch keine zugesagten Personen mit Namen.`);
+                  }}
+                  title="Excel-Liste der Zugesagten (inkl. schon auf der Anreiseliste, ohne Reserve) zum Verschicken an den Vermittler – ohne Personalnummer, Lohn und Notizen"
+                >
+                  <Download className="h-3.5 w-3.5" /> Zusagen für Vermittler
                 </button>
               )}
             </div>
