@@ -38,6 +38,7 @@ interface StandForm {
   adresse: string;
   koordinaten: string;
   radius_m: string;
+  ausladen_min: string;
   aktiv: boolean;
   notiz: string;
   zeiten: ZeitRaster;
@@ -69,6 +70,7 @@ function leereForm(naechsteNummer: number): StandForm {
     adresse: "",
     koordinaten: "",
     radius_m: "100",
+    ausladen_min: "15",
     aktiv: true,
     notiz: "",
     zeiten: leeresRaster(),
@@ -87,6 +89,7 @@ function ausStand(s: VtStand, zeiten: VtStandZeit[], ss: VtStandSaison | undefin
     adresse: s.adresse ?? "",
     koordinaten: s.lat != null && s.lng != null ? `${s.lat}, ${s.lng}` : "",
     radius_m: String(s.radius_m),
+    ausladen_min: String(s.ausladen_min ?? 15),
     aktiv: s.aktiv,
     notiz: s.notiz ?? "",
     zeiten: raster,
@@ -124,6 +127,7 @@ export default function VertriebStaendePage() {
   const [bearbeite, setBearbeite] = useState<number | "neu" | null>(null);
   const [form, setForm] = useState<StandForm>(leereForm(1));
   const [speichert, setSpeichert] = useState(false);
+  const [alleAusladen, setAlleAusladen] = useState("15");
   const [formFehler, setFormFehler] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -179,6 +183,21 @@ export default function VertriebStaendePage() {
           sucheNormal(s.adresse ?? "").includes(q))
     );
   }, [staende, suche, nurAktive]);
+
+  // Ausladezeit für alle Stände auf einmal (Nutzer 2026-12-03)
+  async function ausladenFuerAlle() {
+    const min = Math.round(Number(alleAusladen));
+    if (!Number.isFinite(min) || min < 0 || min > 120) {
+      setFehler("Ausladezeit: 0 bis 120 Minuten.");
+      return;
+    }
+    if (!window.confirm(`Ausladezeit bei allen ${staende.length} Ständen auf ${min} min setzen? Einzeln eingestellte Werte werden überschrieben.`)) return;
+    setSpeichert(true);
+    const { error } = await getSupabaseClient().from("vt_stand").update({ ausladen_min: min }).gte("id", 0);
+    setSpeichert(false);
+    setFehler(error ? error.message : null);
+    await load();
+  }
 
   function neu() {
     const max = staende.reduce((m, s) => Math.max(m, s.nummer), 0);
@@ -240,6 +259,7 @@ export default function VertriebStaendePage() {
         : {}),
       aktiv: form.aktiv,
       notiz: form.notiz.trim() || null,
+      ausladen_min: Math.min(120, Math.max(0, Math.round(Number(form.ausladen_min) || 0))),
     };
     const res =
       bearbeite === "neu"
@@ -336,6 +356,10 @@ export default function VertriebStaendePage() {
         <label className="col-span-2 flex flex-col gap-1 text-sm">
           Adresse
           <input value={form.adresse} onChange={(e) => setForm({ ...form, adresse: e.target.value })} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm" title="Minuten zum Aus- und Einladen an diesem Halt, bevor das Auto weiterfährt - zählt in die Ankunftszeiten der folgenden Stände">
+          Ausladen (min)
+          <input type="number" min={0} max={120} value={form.ausladen_min} onChange={(e) => setForm({ ...form, ausladen_min: e.target.value })} />
         </label>
         {darfPosition && (
           <>
@@ -480,6 +504,16 @@ export default function VertriebStaendePage() {
         <span className="text-neutral-500">
           {sichtbar.length} von {staende.length} Ständen
         </span>
+        {darfPflegen && staende.length > 0 && (
+          <span className="ml-auto flex items-center gap-1.5">
+            Ausladezeit für alle:
+            <input type="number" min={0} max={120} value={alleAusladen} onChange={(e) => setAlleAusladen(e.target.value)} className="w-16" />
+            min
+            <button className="btn-secondary" disabled={speichert} onClick={ausladenFuerAlle}>
+              setzen
+            </button>
+          </span>
+        )}
       </div>
 
       {!loading && staende.length === 0 ? (
@@ -498,6 +532,7 @@ export default function VertriebStaendePage() {
                 <th>Tour Mo–Sa</th>
                 <th>Tour So</th>
                 <th title={`Saison ${saison}: geöffnet ab / bis (leer = ganze Saison)`}>geöffnet {saison}</th>
+                <th title="Minuten zum Aus- und Einladen an diesem Halt">Ausladen</th>
                 {WOCHENTAGE.map((t) => (
                   <th key={t.nr} className="text-center">
                     {t.kurz}
@@ -533,6 +568,7 @@ export default function VertriebStaendePage() {
                       <td className="whitespace-nowrap">{tourZelle("MO_SA")}</td>
                       <td className="whitespace-nowrap">{tourZelle("SO")}</td>
                       <td className="whitespace-nowrap text-xs">{geoeffnetZelle(s.id)}</td>
+                      <td className="whitespace-nowrap text-xs tabular-nums">{s.ausladen_min ?? 15} min</td>
                       {WOCHENTAGE.map((t) => (
                         <td key={t.nr} className="whitespace-nowrap text-center text-xs leading-tight">
                           {HALBTAGE.map((h) => {

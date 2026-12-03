@@ -68,18 +68,22 @@ export function minutenText(sekunden: number): string {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 
-// Haltezeit je Halt (Verkäufer + Ware absetzen) für die Ankunftszeiten
-export const HALT_MINUTEN = 5;
+// Aus-/Einladezeit je Halt steht am Stand (vt_stand.ausladen_min, Nutzer
+// 2026-12-03); dieser Wert gilt nur, falls die Spalte noch fehlt.
+export const AUSLADEN_STANDARD = 15;
+export const ausladenMin = (s: { ausladen_min?: number | null } | undefined) => s?.ausladen_min ?? AUSLADEN_STANDARD;
 
-// Ankunft je Halt: Abfahrt am Hof + Fahrzeit bis dahin + Haltezeit der
+// Ankunft je Halt: Abfahrt am Hof + Fahrzeit bis dahin + Ausladezeit aller
 // vorherigen Halte. route.abschnitte[0] = Hof -> 1. Halt.
-// Ergebnis "HH:MM" je Halt (oder null ohne Abfahrt/Route).
-export function ankunftZeiten(abfahrt: string | null, route: Strassenroute | null, anzahl: number): (string | null)[] {
+// ausladen[i] = Minuten am Halt i. Ergebnis "HH:MM" je Halt (oder null ohne
+// Abfahrt/Route).
+export function ankunftZeiten(abfahrt: string | null, route: Strassenroute | null, ausladen: number[]): (string | null)[] {
+  const anzahl = ausladen.length;
   if (!abfahrt || !route || route.abschnitte.length !== anzahl) return Array(anzahl).fill(null);
   const [h, m] = abfahrt.split(":").map(Number);
   let sek = h * 3600 + m * 60;
   return route.abschnitte.map((a, i) => {
-    sek += a.sekunden + (i > 0 ? HALT_MINUTEN * 60 : 0);
+    sek += a.sekunden + (i > 0 ? ausladen[i - 1] * 60 : 0);
     const min = Math.round(sek / 60);
     return `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
   });

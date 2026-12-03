@@ -24,7 +24,7 @@ import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, offenAnTagesart, zeitInput, zeitKurz } from "@/lib/vertrieb";
-import { HALT_MINUTEN, ankunftZeiten, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
+import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
 
 type FahrzeugOpt = { id: number; bezeichnung: string; kennzeichen: string | null; aktiv: boolean };
 type Eintrag = { stand_id: number; nur_ware: boolean };
@@ -590,14 +590,14 @@ export default function VertriebTourenPage() {
                     return !st || st.lat === null || st.lng === null;
                   }).length;
                   const route = ohnePos ? null : routen.get(t.id) ?? null;
-                  const ankunft = ankunftZeiten(t.abfahrt, route, eintraege.length);
+                  const ankunft = ankunftZeiten(t.abfahrt, route, eintraege.map((e) => ausladenMin(staende.find((x) => x.id === e.stand_id))));
                   const zuSpaet = eintraege.filter((e, i) => {
                     const o = oeffnetUm(e.stand_id, t.tagesart);
                     return !!(o && ankunft[i] && ankunft[i]! > o);
                   });
                   if (zuSpaet.length)
                     hinweise.push(
-                      `Ankunft nach Öffnung: ${zuSpaet.map((e) => standName(e.stand_id)).join(", ")} (Fahrzeit laut Straßenroute + ${HALT_MINUTEN} min je Halt).`
+                      `Ankunft nach Öffnung: ${zuSpaet.map((e) => standName(e.stand_id)).join(", ")} (Fahrzeit laut Straßenroute + Ausladezeit je Halt).`
                     );
                   return (
                     <div key={t.id} className={`card flex flex-col gap-2 ${t.aktiv ? "" : "opacity-50"}`}>
