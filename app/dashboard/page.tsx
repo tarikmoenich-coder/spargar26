@@ -49,7 +49,7 @@ import { heuteLokalIso } from "@/lib/datum";
 import { MAX_STUNDEN_PRO_TAG, findeAbweichungen } from "@/lib/controlling";
 import { aktionLabel, bereichLabel } from "@/lib/auditLog";
 import { useControllingCounts } from "@/lib/useControllingCounts";
-import { datumLang, kalenderwoche, tagesplanBerechnen, wochentagVon } from "@/lib/tagesplan";
+import { datumLang, kalenderwoche, tagesplanBerechnen, wochentagVon, grundplanAm } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden } from "@/lib/tagesplanLaden";
 import { ARTEN } from "@/components/VorschlagKnopf";
 import { REGEN_AB_MMH, WARNSTUFE, regenLagen, regenPunkte, warnungWichtig, warnungenLaden, type DwdWarnung, type PunktFeld, type RegenLage } from "@/lib/dwdLive";
@@ -399,7 +399,7 @@ export default function DashboardPage() {
         const tp = tagesplanBerechnen({
           datum,
           feiertage: daten.feiertage,
-          grundplan: daten.grundplan.filter((g) => g.saison_jahr === saisonVon(datum)),
+          grundplan: grundplanAm(daten.grundplan, daten.wechsel, saisonVon(datum), datum),
           zeiten: daten.zeiten,
           aenderungen: daten.aenderungen,
           abwesenheiten: daten.abwesenheiten,

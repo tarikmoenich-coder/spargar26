@@ -21,7 +21,7 @@ import type { VtAbwesenheit } from "@/lib/types";
 import { datumPlusTageIso } from "@/lib/datum";
 import { formatDatumDE } from "@/lib/format";
 import { zeitKurz } from "@/lib/vertrieb";
-import { datumKurz, montagVon, tagesplanBerechnen, wochentagVon, type Tagesplan } from "@/lib/tagesplan";
+import { datumKurz, montagVon, tagesplanBerechnen, wochentagVon, type Tagesplan, grundplanAm } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
 import {
   betroffeneFelder,
@@ -74,7 +74,7 @@ function Vertretung() {
         tagesplanBerechnen({
           datum: t,
           feiertage: d.feiertage,
-          grundplan: d.grundplan.filter((g) => g.saison_jahr === saisonVon(t)),
+          grundplan: grundplanAm(d.grundplan, d.wechsel, saisonVon(t), t),
           zeiten: d.zeiten,
           aenderungen: d.aenderungen,
           abwesenheiten: d.abwesenheiten,

@@ -29,6 +29,8 @@ import {
   tourAenderungen,
   type TagesFeld,
   type Tagesplan,
+  grundplanAm,
+  nochDabei,
 } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
 import { sucheNormal } from "@/lib/suche";
@@ -115,7 +117,7 @@ export default function VertriebWochePage() {
       tagesplanBerechnen({
         datum,
         feiertage: d.feiertage,
-        grundplan: d.grundplan.filter((g) => g.saison_jahr === saisonVon(datum)),
+        grundplan: grundplanAm(d.grundplan, d.wechsel, saisonVon(datum), datum),
         zeiten: d.zeiten,
         aenderungen: d.aenderungen,
         abwesenheiten: d.abwesenheiten,
@@ -293,7 +295,7 @@ export default function VertriebWochePage() {
     const fahrerFeld = (tp.planTag === 7 ? fahrerSo : fahrerMoSa).has(auswahl.stand_id);
     const maxJePerson = new Map(d.planung.filter((pl) => pl.saison_jahr === saisonVon(auswahl.datum)).map((pl) => [pl.employee_id, pl.max_halbtage_woche]));
     return d.planung
-      .filter((pl) => pl.saison_jahr === saisonVon(auswahl.datum))
+      .filter((pl) => pl.saison_jahr === saisonVon(auswahl.datum) && nochDabei(pl, auswahl.datum))
       .map((pl) => personById.get(pl.employee_id))
       .filter((p): p is NonNullable<typeof p> => !!p)
       .filter((p) => !q || sucheNormal(`${p.vorname} ${p.name} ${p.personal_nr}`).includes(q))
@@ -322,6 +324,7 @@ export default function VertriebWochePage() {
       <span
         className={`inline-flex max-w-[6.5rem] items-center gap-0.5 truncate rounded border px-1 py-0.5 text-[11px] font-medium leading-tight ${warn ? "ring-2 ring-beere-500" : ""}`}
         style={farbeGeschlecht(p?.geschlecht)}
+        title={`${personName(empId)}${d?.telefone.get(empId) ? ` · ${d.telefone.get(empId)}` : ""}`}
       >
         {hatFs(empId) && <Car className="h-3 w-3 shrink-0" />}
         <span className="truncate">{kurzName(empId)}</span>
@@ -619,6 +622,19 @@ export default function VertriebWochePage() {
             <div className="text-xs text-neutral-600">
               Grundplan: {aktFelder.map((f) => `${f.halbtag} ${f.grundEmp ? personName(f.grundEmp) : "niemand"}`).join(" · ")}
             </div>
+            {(() => {
+              // Paket 4: private Nummern der Eingeplanten zum Anrufen
+              const leute = [...new Set(aktFelder.flatMap((f) => [f.emp, f.grundEmp]).filter((x): x is string => !!x))].filter((e) => d?.telefone.get(e));
+              return leute.length ? (
+                <div className="flex flex-wrap gap-x-3 text-xs">
+                  {leute.map((e) => (
+                    <a key={e} href={`tel:${d!.telefone.get(e)!.replace(/[^0-9+]/g, "")}`} className="text-emerald-700 hover:underline">
+                      ☎ {personName(e)}: {d!.telefone.get(e)}
+                    </a>
+                  ))}
+                </div>
+              ) : null;
+            })()}
             {aktFelder.find((f) => f.abwesend) && (
               <Link
                 href={`/vertrieb/vertretung?abw=${aktFelder.find((f) => f.abwesend)!.abwesend!.id}`}
@@ -662,6 +678,7 @@ export default function VertriebWochePage() {
                         ohneFs ? "kein Führerschein – hier wird die Tour gefahren" : "",
                         woanders ? `steht bei ${standById.get(woanders.stand_id)?.name} → dort dann „fehlt“` : "",
                         `${anz}${max != null ? `/${max}` : ""} Halbtage diese Woche${voll ? " – über dem Maximum" : ""}`,
+                        d?.telefone.get(p.id) ? `☎ ${d.telefone.get(p.id)}` : "",
                       ]
                         .filter(Boolean)
                         .join(" · ")}

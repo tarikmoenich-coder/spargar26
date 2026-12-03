@@ -2531,6 +2531,8 @@ export interface Firmenhandy {
   inhaber_name: string | null;
   notiz: string | null;
   aktiv: boolean;
+  // Firmenhandy eines Verkaufsstands (Migration 2026-12-03b)
+  stand_id?: number | null;
   sync_status: FirmenhandySyncStatus | null;
   sync_am: string | null;
   sync_fehler: string | null;
@@ -2667,6 +2669,8 @@ export interface VtVerkaeuferSaison {
   saison_jahr: number;
   max_halbtage_woche: number | null;
   notiz: string | null;
+  // Ab diesem Tag kein Kandidat mehr (Migration 2026-12-03b)
+  ausgeschieden_ab: string | null;
 }
 
 // Keine Zeile = unbekannt; kann=true "kann", false "kann nicht".
@@ -2746,4 +2750,18 @@ export interface VtGrundplan {
   wochentag: number;
   halbtag: VtHalbtag;
   employee_id: string;
+  // Nur in berechneten Plänen (grundplanAm): gilt durch einen Wechsel ab diesem Tag
+  ab_datum?: string | null;
+}
+
+// Grundplan "gültig ab" (migration_2026-12-03b): ab Datum andere Person
+// (employee_id null = ab da unbesetzt). Gilt bis zum nächsten Wechsel.
+export interface VtGrundplanWechsel {
+  id: number;
+  saison_jahr: number;
+  stand_id: number;
+  wochentag: number;
+  halbtag: VtHalbtag;
+  ab_datum: string;
+  employee_id: string | null;
 }
