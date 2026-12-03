@@ -5,7 +5,10 @@
 // Server). Gibt null zurück, wenn kein Routenserver erreichbar ist - dann
 // zeichnen die Seiten wie bisher Luftlinie.
 
+import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/apiFetch";
+import { TAGESARTEN } from "@/lib/vertrieb";
+import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import type { StrassenrouteAntwort } from "@/app/api/strassenroute/route";
 
@@ -80,4 +83,40 @@ export function ankunftZeiten(abfahrt: string | null, route: Strassenroute | nul
     const min = Math.round(sek / 60);
     return `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
   });
+}
+
+// Straßenroute je Tour ab Hof (Touren-Seite, Grundplan). Touren mit einem
+// Stand ohne Position bekommen keine Route.
+export function useTourRouten(touren: VtTour[], tourStaende: VtTourStand[], staende: VtStand[]) {
+  const [hof, setHof] = useState<LngLat | null>(null);
+  const [routen, setRouten] = useState<Map<number, Strassenroute | null>>(new Map());
+  useEffect(() => {
+    hofHolen().then(setHof);
+  }, []);
+  useEffect(() => {
+    if (!hof) return;
+    const standPos = new Map(staende.filter((s) => s.lat !== null && s.lng !== null).map((s) => [s.id, [s.lng!, s.lat!] as LngLat]));
+    let abbruch = false;
+    for (const t of touren) {
+      const pts = tourStaende
+        .filter((x) => x.tour_id === t.id)
+        .sort((a, b) => a.reihenfolge - b.reihenfolge)
+        .map((x) => standPos.get(x.stand_id));
+      if (!pts.length || pts.some((p) => !p)) continue;
+      strassenrouteHolen([hof, ...(pts as LngLat[])]).then((r) => {
+        if (!abbruch) setRouten((alt) => new Map(alt).set(t.id, r));
+      });
+    }
+    return () => {
+      abbruch = true;
+    };
+  }, [hof, touren, tourStaende, staende]);
+  return { hof, routen };
+}
+
+// früheste Öffnung eines Stands an den Tagen der Tagesart ("HH:MM")
+export function fruehesteOeffnung(zeiten: VtStandZeit[], standId: number, tagesart: VtTagesart): string | null {
+  const tage = TAGESARTEN.find((x) => x.wert === tagesart)!.tage;
+  const v = zeiten.filter((z) => z.stand_id === standId && tage.includes(z.wochentag)).map((z) => z.von.slice(0, 5));
+  return v.length ? v.sort()[0] : null;
 }

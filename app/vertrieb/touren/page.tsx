@@ -24,7 +24,7 @@ import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, offenAnTagesart, zeitInput, zeitKurz } from "@/lib/vertrieb";
-import { HALT_MINUTEN, ankunftZeiten, hofHolen, kmText, minutenText, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
+import { HALT_MINUTEN, ankunftZeiten, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
 
 type FahrzeugOpt = { id: number; bezeichnung: string; kennzeichen: string | null; aktiv: boolean };
 type Eintrag = { stand_id: number; nur_ware: boolean };
@@ -103,35 +103,8 @@ export default function VertriebTourenPage() {
   const [dndLaeuft, setDndLaeuft] = useState(false);
 
   // Paket 5: Straßenroute je Tour ab Hof -> km, Fahrzeit, Ankunft je Halt
-  const [hof, setHof] = useState<LngLat | null>(null);
-  const [routen, setRouten] = useState<Map<number, Strassenroute | null>>(new Map());
-  useEffect(() => {
-    hofHolen().then(setHof);
-  }, []);
-  useEffect(() => {
-    if (!hof) return;
-    const standPos = new Map(staende.filter((s) => s.lat !== null && s.lng !== null).map((s) => [s.id, [s.lng!, s.lat!] as LngLat]));
-    let abbruch = false;
-    for (const t of touren) {
-      const pts = tourStaende
-        .filter((x) => x.tour_id === t.id)
-        .sort((a, b) => a.reihenfolge - b.reihenfolge)
-        .map((x) => standPos.get(x.stand_id));
-      if (!pts.length || pts.some((p) => !p)) continue; // ohne Position keine Route
-      strassenrouteHolen([hof, ...(pts as LngLat[])]).then((r) => {
-        if (!abbruch) setRouten((alt) => new Map(alt).set(t.id, r));
-      });
-    }
-    return () => {
-      abbruch = true;
-    };
-  }, [hof, touren, tourStaende, staende]);
-  // früheste Öffnung eines Stands an den Tagen der Tagesart
-  const oeffnetUm = (standId: number, tagesart: VtTagesart): string | null => {
-    const tage = TAGESARTEN.find((x) => x.wert === tagesart)!.tage;
-    const v = zeiten.filter((z) => z.stand_id === standId && tage.includes(z.wochentag)).map((z) => z.von.slice(0, 5));
-    return v.length ? v.sort()[0] : null;
-  };
+  const { routen } = useTourRouten(touren, tourStaende, staende);
+  const oeffnetUm = (standId: number, tagesart: VtTagesart) => fruehesteOeffnung(zeiten, standId, tagesart);
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();

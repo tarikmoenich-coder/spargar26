@@ -47,10 +47,12 @@ import {
   planungsSaison,
   type PlanHinweis,
   type TourMitStaenden,
+  zeitKurz,
 } from "@/lib/vertrieb";
 import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { saisonText } from "@/lib/tagesplan";
 import { sucheNormal } from "@/lib/suche";
+import { HALT_MINUTEN, ankunftZeiten, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
 
 type Person = { id: string; personal_nr: string; name: string; vorname: string; fuehrerschein_b: boolean | null; geschlecht: "M" | "F" | null };
 type Feld = { stand_id: number; wochentag: number; halbtag: VtHalbtag };
@@ -232,6 +234,25 @@ export default function VertriebGrundplanPage() {
   const personBelegt = useMemo(() => new Map(plan.map((g) => [`${g.employee_id}|${g.wochentag}|${g.halbtag}`, g])), [plan]);
   const offen = useMemo(() => new Set(zeiten.map((z) => planKey(z.stand_id, z.wochentag, z.halbtag))), [zeiten]);
   const zeitVon = useMemo(() => new Map(zeiten.map((z) => [planKey(z.stand_id, z.wochentag, z.halbtag), z])), [zeiten]);
+
+  // Paket 5 (Nutzer 2026-12-03): Abfahrt + Straßenroute in der Tourzeile
+  const { routen } = useTourRouten(touren, tourStaende, staende);
+  const tourRouteInfo = (tourId: number | null) => {
+    const t = tourId != null ? touren.find((x) => x.id === tourId) : undefined;
+    if (!t) return null;
+    const halte = tourStaende.filter((x) => x.tour_id === t.id).sort((a, b) => a.reihenfolge - b.reihenfolge);
+    const route = routen.get(t.id) ?? null;
+    const ankunft = ankunftZeiten(t.abfahrt, route, halte.length);
+    const zuSpaet = halte.filter((h, i) => {
+      const o = fruehesteOeffnung(zeiten, h.stand_id, t.tagesart);
+      return !!(o && ankunft[i] && ankunft[i]! > o);
+    });
+    const ohnePos = halte.filter((h) => {
+      const st = staende.find((x) => x.id === h.stand_id);
+      return !st || st.lat === null || st.lng === null;
+    }).length;
+    return { abfahrt: t.abfahrt, route, ankunftLetzter: ankunft[ankunft.length - 1] ?? null, zuSpaet, ohnePos };
+  };
 
   const tourenMit: TourMitStaenden[] = useMemo(
     () =>
@@ -1053,6 +1074,7 @@ export default function VertriebGrundplanPage() {
               {gruppen.map((g) => {
                 const eingeklappt = zu.has(g.key);
                 const sum = summe(g.alle);
+                const ri = tourRouteInfo(g.tourId);
                 return (
                   <Fragment key={g.key}>
                     <tr
@@ -1095,10 +1117,28 @@ export default function VertriebGrundplanPage() {
                         >
                           {eingeklappt ? <ChevronRight className="h-4 w-4 print:hidden" /> : <ChevronDown className="h-4 w-4 print:hidden" />}
                           {g.titel}
+                          {ri?.abfahrt && <span className="ml-1 font-bold tabular-nums text-red-600">{zeitKurz(ri.abfahrt)}</span>}
                           <span className="ml-auto text-xs font-normal text-neutral-500">{g.alle.length} Stände</span>
                         </button>
                       </td>
-                      <td colSpan={tage.length * 2} className="border-x-0 border-b border-t-0 bg-sand" />
+                      <td colSpan={tage.length * 2} className="border-x-0 border-b border-t-0 bg-sand px-2 text-xs text-neutral-600">
+                        {ri?.route ? (
+                          <span className="whitespace-nowrap">
+                            Strecke Hof → Fahrer-Stand: <b>{kmText(ri.route.meter)}</b> · <b>{minutenText(ri.route.sekunden)}</b> Fahrzeit
+                            {ri.ankunftLetzter && <> · Ankunft letzter Halt {zeitKurz(ri.ankunftLetzter)}</>}
+                            {ri.zuSpaet.length > 0 && (
+                              <span
+                                className="ml-2 font-semibold text-amber-700"
+                                title={`Fahrzeit laut Straßenroute + ${HALT_MINUTEN} min je Halt`}
+                              >
+                                ⚠ nach Öffnung an: {ri.zuSpaet.map((h) => staende.find((x) => x.id === h.stand_id)?.name ?? "?").join(", ")}
+                              </span>
+                            )}
+                          </span>
+                        ) : ri && ri.ohnePos > 0 ? (
+                          <span className="text-neutral-400">Route: {ri.ohnePos} Stand ohne Position auf der Karte</span>
+                        ) : null}
+                      </td>
                       <td className="border-r-0 border-t-0 bg-sand text-center text-[11px] text-neutral-600">
                         {sum.ist}/{sum.soll}
                       </td>
