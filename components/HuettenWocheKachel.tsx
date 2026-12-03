@@ -22,6 +22,7 @@ type Zeile = {
   art: VtHuetteArt;
   datum: string;
   halbtag: VtHalbtag | null;
+  tour: number | null;
   reihenfolge: number;
   erledigt_am: string | null;
 };
@@ -52,9 +53,10 @@ export default function HuettenWocheKachel({ groesse }: { groesse: "G" | "M" | "
     const bis = groesse === "K" ? heute : datumPlusTageIso(montag, 6);
     setLaedt(true);
     sb.from("vt_huette_einsatz")
-      .select("id, stand_id, art, datum, halbtag, reihenfolge, erledigt_am")
+      .select("id, stand_id, art, datum, halbtag, tour, reihenfolge, erledigt_am")
       .gte("datum", von)
       .lte("datum", bis)
+      .order("tour")
       .order("reihenfolge")
       .order("id")
       .then(async ({ data, error }) => {
@@ -99,6 +101,8 @@ export default function HuettenWocheKachel({ groesse }: { groesse: "G" | "M" | "
 
   const tage = Array.from({ length: 7 }, (_, i) => datumPlusTageIso(montag, i));
   const liste = (datum: string, ht: VtHalbtag) => zeilen.filter((z) => z.datum === datum && (z.halbtag ?? "VM") === ht);
+  // Zwei LKWs in der Woche: farbige Nummer vor dem Namen (1 blau, 2 lila)
+  const mehrereLkw = zeilen.some((z) => (z.tour ?? 1) > 1);
   const name = (z: Zeile) => (
     <li
       key={z.id}
@@ -106,6 +110,9 @@ export default function HuettenWocheKachel({ groesse }: { groesse: "G" | "M" | "
       title={`${t(z.art === "aufbau" ? "huetten.aufbau" : "huetten.abbau")}${z.erledigt_am ? " ✓" : ""}`}
     >
       <span className="shrink-0 font-bold">{z.erledigt_am ? <Check className="mt-px h-3 w-3" /> : z.art === "aufbau" ? "↑" : "↓"}</span>
+      {mehrereLkw && (
+        <span className={`mt-px shrink-0 rounded px-1 text-[10px] font-bold leading-tight text-white ${(z.tour ?? 1) === 2 ? "bg-violet-600" : "bg-sky-600"}`}>{z.tour ?? 1}</span>
+      )}
       <span className="min-w-0 break-words">{namen.get(z.stand_id) ?? `#${z.stand_id}`}</span>
     </li>
   );

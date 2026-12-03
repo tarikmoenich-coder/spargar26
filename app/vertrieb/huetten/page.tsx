@@ -11,7 +11,7 @@
 // Logistik-Mitarbeiter: eigene Rolle mit Recht vertrieb.huetten.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Camera, Check, ChevronLeft, ChevronRight, Moon, Navigation, Plus, Sun, Tent, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Check, ChevronLeft, ChevronRight, Moon, Navigation, Plus, Sun, Tent, Truck, X } from "lucide-react";
 import { uebersetzung, type TKey } from "@/lib/i18n";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
@@ -45,6 +45,13 @@ function kmZwischen(a: LngLat, b: LngLat): number {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLng / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(h));
 }
+// Fahrzeuge / Touren (Nutzer 2026-12-03: höchstens 2 gleichzeitig, DB erlaubt bis 4)
+const TOUREN = [1, 2] as const;
+const TOUR_STIL: Record<number, { knopf: string; text: string; punkt: string }> = {
+  1: { knopf: "border-sky-600 bg-sky-600 text-white", text: "text-sky-700", punkt: "bg-sky-600" },
+  2: { knopf: "border-violet-600 bg-violet-600 text-white", text: "text-violet-700", punkt: "bg-violet-600" },
+};
+const tourStil = (n: number) => TOUR_STIL[n] ?? TOUR_STIL[1];
 const halbtagText = (h: VtHalbtag) => (h === "NM" ? "Nachmittag" : "Vormittag");
 function heuteIso(): string {
   return new Date().toLocaleDateString("sv-SE");
@@ -67,6 +74,16 @@ export default function VertriebHuettenPage() {
   const [einfachAn, setEinfachAn] = useState(false);
   const einfach = !siehtVermieter || einfachAn;
   const t = uebersetzung(profile?.sprache);
+  // Welcher LKW dieses Handy ist - je Gerät gemerkt (gemeinsamer Zugang möglich)
+  const [meinLkw, setMeinLkwState] = useState<number>(1);
+  useEffect(() => {
+    const v = Number(localStorage.getItem("huetten-lkw"));
+    if (v >= 1 && v <= 4) setMeinLkwState(v);
+  }, []);
+  function setMeinLkw(n: number) {
+    setMeinLkwState(n);
+    localStorage.setItem("huetten-lkw", String(n));
+  }
   const [ansichtHalbtag, setAnsichtHalbtag] = useState<VtHalbtag>(() => (new Date().getHours() >= 12 ? "NM" : "VM"));
 
   const [saison, setSaison] = useState(planungsSaison());
@@ -87,6 +104,7 @@ export default function VertriebHuettenPage() {
   const [tagAnsicht, setTagAnsicht] = useState<string | null>(null);
   const wischStart = useRef<{ x: number; y: number } | null>(null);
   const [zielHalbtag, setZielHalbtag] = useState<VtHalbtag>("VM");
+  const [zielTour, setZielTour] = useState<number>(1);
   const [suche, setSuche] = useState("");
   const [arbeitet, setArbeitet] = useState(false);
 
@@ -168,16 +186,19 @@ export default function VertriebHuettenPage() {
     setZielTag(datum);
   }
 
-  // Schlüssel "datum|VM" bzw. "datum|NM"
+  // Schlüssel "datum|VM|1" (Tag, Halbtag, Tour) - je Schlüssel eine Fahrt mit eigener Reihenfolge
   const jeTag = useMemo(() => {
     const m = new Map<string, VtHuetteEinsatz[]>();
     for (const e of einsaetze) {
-      const k = `${e.datum}|${e.halbtag ?? "VM"}`;
+      const k = `${e.datum}|${e.halbtag ?? "VM"}|${e.tour ?? 1}`;
       m.set(k, [...(m.get(k) ?? []), e]);
     }
     for (const l of m.values()) l.sort((a, b) => a.reihenfolge - b.reihenfolge || a.id - b.id);
     return m;
   }, [einsaetze]);
+  const fahrt = (datum: string, ht: VtHalbtag, tour: number) => jeTag.get(`${datum}|${ht}|${tour}`) ?? [];
+  // Anzahl über alle Touren (ohne ht: ganzer Tag)
+  const anzahlAm = (datum: string, ht?: VtHalbtag) => einsaetze.filter((e) => e.datum === datum && (!ht || (e.halbtag ?? "VM") === ht)).length;
 
   // Noch einzuplanen: aktive Stände ohne Einsatz dieser Art in der Saison
   const offen = useMemo(() => {
@@ -208,8 +229,9 @@ export default function VertriebHuettenPage() {
   );
   useEffect(() => {
     let aus = false;
-    for (const k0 of tage.flatMap((t) => HALBTAGE.map((h) => `${t.datum}|${h.wert}`))) {
-      const punkte = punkteVon(jeTag.get(k0) ?? []);
+    for (const liste of jeTag.values()) {
+      if (!tage.some((t) => t.datum === liste[0]?.datum)) continue;
+      const punkte = punkteVon(liste);
       if (punkte.length < 2) continue;
       const k = punkte.map((x) => x.join(",")).join(";");
       if (routen.has(k)) continue;
@@ -236,7 +258,7 @@ export default function VertriebHuettenPage() {
   // --- Fotos der angezeigten Woche signieren -------------------------------------------
   useEffect(() => {
     const pfade = tage
-      .flatMap((t) => HALBTAGE.flatMap((h) => jeTag.get(`${t.datum}|${h.wert}`) ?? []))
+      .flatMap((t) => einsaetze.filter((e) => e.datum === t.datum))
       .map((e) => e.foto_pfad)
       .filter((x): x is string => !!x && !fotoUrls.has(x));
     if (!pfade.length) return;
@@ -251,14 +273,14 @@ export default function VertriebHuettenPage() {
           return n;
         });
       });
-  }, [tage, jeTag, fotoUrls]);
+  }, [tage, einsaetze, fotoUrls]);
 
   // --- Schreiben -----------------------------------------------------------------------
   async function aufTagLegen() {
     if (!gewaehlt.size || !zielTag) return;
     setArbeitet(true);
     setFehler(null);
-    const start = Math.max(0, ...(jeTag.get(`${zielTag}|${zielHalbtag}`) ?? []).map((e) => e.reihenfolge));
+    const start = Math.max(0, ...fahrt(zielTag, zielHalbtag, zielTour).map((e) => e.reihenfolge));
     const liste = offen.filter((s) => gewaehlt.has(s.id));
     const neu = liste.map((s, i) => ({
       stand_id: s.id,
@@ -266,13 +288,14 @@ export default function VertriebHuettenPage() {
       art,
       datum: zielTag,
       halbtag: zielHalbtag,
+      tour: zielTour,
       reihenfolge: start + i + 1,
     }));
     const { error } = await getSupabaseClient().from("vt_huette_einsatz").insert(neu);
     setArbeitet(false);
     if (error) return setFehler(error.message);
     setMeldung(
-      `${neu.length} × ${ART_LABEL[art]} auf ${WOCHENTAGE.find((w) => w.nr === tage.findIndex((t) => t.datum === zielTag) + 1)?.lang ?? ""} ${datumKurz(zielTag)} ${halbtagText(zielHalbtag)} gelegt.`,
+      `${neu.length} × ${ART_LABEL[art]} auf ${WOCHENTAGE.find((w) => w.nr === tage.findIndex((t) => t.datum === zielTag) + 1)?.lang ?? ""} ${datumKurz(zielTag)} ${halbtagText(zielHalbtag)}, LKW ${zielTour} gelegt.`,
     );
     setGewaehlt(new Set());
     load();
@@ -488,6 +511,14 @@ export default function VertriebHuettenPage() {
                 >
                   → {e.halbtag === "NM" ? "VM" : "NM"}
                 </button>
+                <button
+                  className={`flex items-center gap-0.5 rounded border border-linie px-1.5 py-1 text-xs ${tourStil(e.tour === 2 ? 1 : 2).text}`}
+                  onClick={() => aendern(e, { tour: e.tour === 2 ? 1 : 2, reihenfolge: 999 })}
+                  title={`auf LKW ${e.tour === 2 ? 1 : 2} legen`}
+                >
+                  → <Truck className="h-3.5 w-3.5" />
+                  {e.tour === 2 ? 1 : 2}
+                </button>
                 <button className="rounded border border-linie p-1.5 disabled:opacity-30" disabled={i === 0} onClick={() => verschieben(liste, i, -1)} title="früher anfahren">
                   <ArrowUp className="h-4 w-4" />
                 </button>
@@ -531,7 +562,7 @@ export default function VertriebHuettenPage() {
     },
     [standById],
   );
-  const einfachListe = useMemo(() => (tagAnsicht ? (jeTag.get(`${tagAnsicht}|${ansichtHalbtag}`) ?? []) : []), [jeTag, tagAnsicht, ansichtHalbtag]);
+  const einfachListe = useMemo(() => (tagAnsicht ? (jeTag.get(`${tagAnsicht}|${ansichtHalbtag}|${meinLkw}`) ?? []) : []), [jeTag, tagAnsicht, ansichtHalbtag, meinLkw]);
   // Noch nicht eingeplante Stände, nächster zuerst (ab letztem Stand des Halbtags bzw. Hof)
   const einfachOffen = useMemo(() => {
     const letzter =
@@ -562,6 +593,7 @@ export default function VertriebHuettenPage() {
         art,
         datum: tagAnsicht,
         halbtag: ansichtHalbtag,
+        tour: meinLkw,
         reihenfolge: 999,
       })
       .select("*")
@@ -662,7 +694,7 @@ export default function VertriebHuettenPage() {
         {/* Tage */}
         <div className="sticky top-14 z-10 -mx-1 grid grid-cols-7 gap-1 bg-white/95 px-1 py-1 backdrop-blur">
           {tage.map((tg, i) => {
-            const n = HALBTAGE.reduce((a, h) => a + (jeTag.get(`${tg.datum}|${h.wert}`)?.length ?? 0), 0);
+            const n = anzahlAm(tg.datum);
             const aktiv = tg.datum === tagAnsicht;
             return (
               <button
@@ -700,7 +732,7 @@ export default function VertriebHuettenPage() {
           {/* Vormittag / Nachmittag */}
           <div className="grid grid-cols-2 gap-2">
             {HALBTAGE.map((h) => {
-              const n = tagAnsicht ? (jeTag.get(`${tagAnsicht}|${h.wert}`)?.length ?? 0) : 0;
+              const n = tagAnsicht ? (jeTag.get(`${tagAnsicht}|${h.wert}|${meinLkw}`)?.length ?? 0) : 0;
               const aktiv = ansichtHalbtag === h.wert;
               return (
                 <button
@@ -711,6 +743,25 @@ export default function VertriebHuettenPage() {
                   {h.wert === "VM" ? <Sun className="h-6 w-6 text-amber-500" /> : <Moon className="h-6 w-6 text-indigo-500" />}
                   {t(h.wert === "VM" ? "zeit.vormittag" : "zeit.nachmittag")}
                   {n > 0 && <span className="rounded-full bg-emerald-600 px-2 text-sm text-white">{n}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* LKW (Farbe + Nummer, ohne Text) */}
+          <div className="grid grid-cols-2 gap-2">
+            {TOUREN.map((n) => {
+              const z = tagAnsicht ? (jeTag.get(`${tagAnsicht}|${ansichtHalbtag}|${n}`)?.length ?? 0) : 0;
+              const aktiv = meinLkw === n;
+              return (
+                <button
+                  key={n}
+                  onClick={() => setMeinLkw(n)}
+                  className={`flex items-center justify-center gap-2 rounded-xl border-2 py-3 text-xl font-bold ${aktiv ? tourStil(n).knopf : `border-linie bg-white ${tourStil(n).text}`}`}
+                  aria-label={`LKW ${n}`}
+                >
+                  <Truck className="h-7 w-7" /> {n}
+                  {z > 0 && <span className={`rounded-full px-2 text-sm ${aktiv ? "bg-white/90 text-neutral-800" : `${tourStil(n).punkt} text-white`}`}>{z}</span>}
                 </button>
               );
             })}
@@ -811,6 +862,10 @@ export default function VertriebHuettenPage() {
                           aria-label="VM/NM"
                         >
                           {e.halbtag === "NM" ? <Sun className="h-5 w-5 text-amber-500" /> : <Moon className="h-5 w-5 text-indigo-500" />}
+                        </button>
+                        <button className={`${rundKnopf} gap-0.5 ${tourStil(e.tour === 2 ? 1 : 2).text}`} onClick={() => aendern(e, { tour: e.tour === 2 ? 1 : 2, reihenfolge: 999 })} aria-label="LKW">
+                          <Truck className="h-5 w-5" />
+                          <span className="text-sm font-bold">{e.tour === 2 ? 1 : 2}</span>
                         </button>
                         <button
                           className={rundKnopf}
@@ -1025,6 +1080,13 @@ export default function VertriebHuettenPage() {
                   </option>
                 ))}
               </select>
+              <select value={zielTour} onChange={(e) => setZielTour(Number(e.target.value))}>
+                {TOUREN.map((n) => (
+                  <option key={n} value={n}>
+                    LKW {n}
+                  </option>
+                ))}
+              </select>
               <button className="btn" disabled={!gewaehlt.size || arbeitet} onClick={aufTagLegen}>
                 {gewaehlt.size} × {ART_LABEL[art]} einplanen
               </button>
@@ -1053,7 +1115,7 @@ export default function VertriebHuettenPage() {
       {/* Handy: Tagesleiste */}
       <div className="sticky top-14 z-10 -mx-1 grid grid-cols-7 gap-1 bg-white/95 px-1 py-1 backdrop-blur md:hidden">
         {tage.map((t) => {
-          const n = HALBTAGE.reduce((a, h) => a + (jeTag.get(`${t.datum}|${h.wert}`)?.length ?? 0), 0);
+          const n = anzahlAm(t.datum);
           const aktiv = t.datum === tagAnsicht;
           return (
             <button
@@ -1086,7 +1148,7 @@ export default function VertriebHuettenPage() {
         }}
       >
         {tage.map((t) => {
-          const anzahl = HALBTAGE.reduce((n, h) => n + (jeTag.get(`${t.datum}|${h.wert}`)?.length ?? 0), 0);
+          const anzahl = anzahlAm(t.datum);
           const heute = t.datum === heuteIso();
           return (
             <section
@@ -1101,32 +1163,41 @@ export default function VertriebHuettenPage() {
                 <span className="ml-auto text-xs text-neutral-500">{anzahl ? `${anzahl} Stände` : "frei"}</span>
               </div>
               {anzahl > 0 &&
-                HALBTAGE.map((h) => {
-                  const liste = jeTag.get(`${t.datum}|${h.wert}`) ?? [];
-                  const route = routeVon(liste);
-                  const link = mapsLink(liste);
-                  return (
-                    <div key={h.wert} className="flex flex-col gap-1.5 border-t border-linie pt-1.5 first:border-t-0 first:pt-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-semibold uppercase tracking-wide text-emerald-900">{h.label}</span>
-                        {liste.length === 0 ? (
-                          <span className="text-neutral-400">frei</span>
-                        ) : route ? (
-                          <span className="text-neutral-600">
-                            Hof → letzter Stand: <b>{kmText(route.meter)}</b> · <b>{minutenText(route.sekunden)}</b>
-                          </span>
-                        ) : hof ? (
-                          <span className="text-neutral-400">Route wird berechnet …</span>
-                        ) : null}
-                        {link && (
-                          <a href={link} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-emerald-700 underline">
-                            <Navigation className="h-3.5 w-3.5" /> Navigation
-                          </a>
-                        )}
+                HALBTAGE.flatMap((h) => {
+                  // mehrere LKWs: je Tour ein eigener Block; sonst nur Tour 1
+                  const mehrere = TOUREN.some((n) => n > 1 && fahrt(t.datum, h.wert, n).length > 0);
+                  return (mehrere ? TOUREN.filter((n) => fahrt(t.datum, h.wert, n).length > 0) : [1]).map((tour) => {
+                    const liste = fahrt(t.datum, h.wert, tour);
+                    const route = routeVon(liste);
+                    const link = mapsLink(liste);
+                    return (
+                      <div key={`${h.wert}-${tour}`} className="flex flex-col gap-1.5 border-t border-linie pt-1.5 first:border-t-0 first:pt-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-semibold uppercase tracking-wide text-emerald-900">{h.label}</span>
+                          {mehrere && (
+                            <span className={`flex items-center gap-0.5 font-semibold ${tourStil(tour).text}`}>
+                              <Truck className="h-3.5 w-3.5" /> LKW {tour}
+                            </span>
+                          )}
+                          {liste.length === 0 ? (
+                            <span className="text-neutral-400">frei</span>
+                          ) : route ? (
+                            <span className="text-neutral-600">
+                              Hof → letzter Stand: <b>{kmText(route.meter)}</b> · <b>{minutenText(route.sekunden)}</b>
+                            </span>
+                          ) : hof ? (
+                            <span className="text-neutral-400">Route wird berechnet …</span>
+                          ) : null}
+                          {link && (
+                            <a href={link} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-emerald-700 underline">
+                              <Navigation className="h-3.5 w-3.5" /> Navigation
+                            </a>
+                          )}
+                        </div>
+                        {liste.length > 0 && <ul className="flex flex-col gap-2">{liste.map((e, i) => eintrag(e, liste, i))}</ul>}
                       </div>
-                      {liste.length > 0 && <ul className="flex flex-col gap-2">{liste.map((e, i) => eintrag(e, liste, i))}</ul>}
-                    </div>
-                  );
+                    );
+                  });
                 })}
             </section>
           );

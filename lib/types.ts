@@ -2766,6 +2766,8 @@ export interface VtHuetteEinsatz {
   datum: string;
   // Migration 2026-12-03e: Vormittag / Nachmittag
   halbtag: VtHalbtag;
+  // Migration 2026-12-03f: Fahrzeug / Tour (1, 2, ...)
+  tour: number;
   reihenfolge: number;
   erledigt_am: string | null;
   erledigt_von: string | null;
