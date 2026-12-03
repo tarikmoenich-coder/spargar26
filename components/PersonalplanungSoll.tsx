@@ -9,8 +9,10 @@
 // Planen, solange die Vermittler nur Zahlen schicken. Die Verteilung auf die
 // Einsatzbereiche ist reine Übersicht, ohne eigenes Soll.
 import { useState } from "react";
+import { Download } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { formatDatumDE } from "@/lib/format";
+import { zusagenExportieren } from "@/lib/zusagenExport";
 import {
   bereichFarbe,
   fuehrerscheinZiel,
@@ -338,6 +340,7 @@ export default function PersonalplanungSoll({
                 <th>Reserve</th>
                 <th>Führerschein B</th>
                 <th>ohne Anreisedatum</th>
+                <th title="Excel-Liste der zugesagten Personen mit Namen zum Verschicken an den Vermittler (ohne Personalnummer, Lohn, Notizen)">Liste für Vermittler</th>
                 {canEdit && <th>Platzhalter anlegen</th>}
               </tr>
             </thead>
@@ -427,6 +430,20 @@ export default function PersonalplanungSoll({
                     <td className={z.ohneDatum > 0 ? "text-amber-700" : ""}>
                       {z.ohneDatum || "—"}
                     </td>
+                    <td>
+                      {z.namen > 0 ? (
+                        <button
+                          type="button"
+                          className="btn-secondary inline-flex items-center gap-1 text-xs"
+                          onClick={() => zusagenExportieren(kandidaten, z.herkunft, saisonJahr)}
+                          title={`Excel mit ${z.namen} zugesagten Person(en) für ${z.herkunft}${z.platzhalter ? ` (+ ${z.platzhalter} Plätze ohne Namen im Kopf vermerkt)` : ""}`}
+                        >
+                          <Download className="h-3.5 w-3.5" /> Excel
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     {canEdit && (
                       <td>
                         <div className="flex items-center gap-1">
@@ -477,6 +494,7 @@ export default function PersonalplanungSoll({
                   {summe.fsB} / {summe.fsZiel}
                 </td>
                 <td>{summe.ohneDatum || "—"}</td>
+                <td></td>
                 {canEdit && <td></td>}
               </tr>
             </tbody>
