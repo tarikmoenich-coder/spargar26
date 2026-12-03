@@ -61,6 +61,9 @@ export default function VertriebHuettenPage() {
   const [art, setArt] = useState<VtHuetteArt>("aufbau");
   const [gewaehlt, setGewaehlt] = useState<Set<number>>(new Set());
   const [zielTag, setZielTag] = useState<string>("");
+  // Handy: ein Tag sichtbar, Wechsel per Wischen / Tagesleiste (Nutzer 2026-12-03)
+  const [tagAnsicht, setTagAnsicht] = useState<string | null>(null);
+  const wischStart = useRef<{ x: number; y: number } | null>(null);
   const [zielHalbtag, setZielHalbtag] = useState<VtHalbtag>("VM");
   const [suche, setSuche] = useState("");
   const [arbeitet, setArbeitet] = useState(false);
@@ -121,6 +124,18 @@ export default function VertriebHuettenPage() {
       setZielTag(tage.find((t) => t.datum === heute)?.datum ?? tage[0].datum);
     }
   }, [tage, zielTag]);
+  useEffect(() => {
+    if (tage.length && !tage.some((t) => t.datum === tagAnsicht)) {
+      const heute = heuteIso();
+      setTagAnsicht(tage.find((t) => t.datum === heute)?.datum ?? tage[0].datum);
+    }
+  }, [tage, tagAnsicht]);
+  // Tag in der Handy-Ansicht wechseln, über die Wochengrenze hinweg
+  function tagWaehlen(datum: string) {
+    if (montag && (datum < montag || datum > datumPlusTageIso(montag, 6))) setMontag(montagVon(datum));
+    setTagAnsicht(datum);
+    setZielTag(datum);
+  }
 
   // Schlüssel "datum|VM" bzw. "datum|NM"
   const jeTag = useMemo(() => {
@@ -236,6 +251,14 @@ export default function VertriebHuettenPage() {
       .eq("id", e.id);
     if (error) setFehler(error.message);
     load();
+  }
+
+  function tagVerschieben(e: VtHuetteEinsatz, tage: number) {
+    const neu = datumPlusTageIso(e.datum, tage);
+    const s = standById.get(e.stand_id);
+    const wt = WOCHENTAGE[(new Date(`${neu}T12:00:00Z`).getUTCDay() + 6) % 7].kurz;
+    setMeldung(`${s?.name ?? "Stand"} → ${wt} ${datumKurz(neu)} ${halbtagText(e.halbtag ?? "VM")}`);
+    aendern(e, { datum: neu, reihenfolge: 999 });
   }
 
   async function verschieben(liste: VtHuetteEinsatz[], i: number, richtung: -1 | 1) {
@@ -408,15 +431,13 @@ export default function VertriebHuettenPage() {
                 <button className="rounded border border-linie p-1.5 disabled:opacity-30" disabled={i === liste.length - 1} onClick={() => verschieben(liste, i, 1)} title="später anfahren">
                   <ArrowDown className="h-4 w-4" />
                 </button>
-                <input
-                  type="date"
-                  value={e.datum}
-                  min={`${saison}-01-01`}
-                  max={`${saison}-12-31`}
-                  onChange={(ev) => ev.target.value && aendern(e, { datum: ev.target.value, reihenfolge: 999 })}
-                  className="w-36 py-1 text-xs"
-                  title="anderer Tag"
-                />
+                <span className="flex overflow-hidden rounded border border-linie text-xs" title="Tag verschieben">
+                  {[-2, -1, 1, 2].map((d) => (
+                    <button key={d} className="border-l border-linie px-2 py-1.5 first:border-l-0 active:bg-emerald-50" onClick={() => tagVerschieben(e, d)} title={`${Math.abs(d)} Tag${Math.abs(d) > 1 ? "e" : ""} ${d < 0 ? "früher" : "später"}`}>
+                      {d < 0 ? `−${-d}` : `+${d}`}
+                    </button>
+                  ))}
+                </span>
                 <button className="rounded border border-linie p-1.5 text-neutral-500" onClick={() => entfernen(e)} title="aus dem Plan nehmen">
                   <X className="h-4 w-4" />
                 </button>
@@ -558,17 +579,46 @@ export default function VertriebHuettenPage() {
           <button className="rounded border border-linie p-1.5" onClick={() => setMontag(datumPlusTageIso(montag, 7))} title="Woche vor">
             <ChevronRight className="h-4 w-4" />
           </button>
-          <button className="btn-secondary px-2 py-1 text-xs" onClick={() => setMontag(montagVon(heuteIso()))}>
+          <button className="btn-secondary px-2 py-1 text-xs" onClick={() => tagWaehlen(heuteIso())}>
             heute
           </button>
         </div>
       )}
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {/* Handy: Tagesleiste */}
+      <div className="sticky top-14 z-10 -mx-1 grid grid-cols-7 gap-1 bg-white/95 px-1 py-1 backdrop-blur md:hidden">
+        {tage.map((t) => {
+          const n = HALBTAGE.reduce((a, h) => a + (jeTag.get(`${t.datum}|${h.wert}`)?.length ?? 0), 0);
+          const aktiv = t.datum === tagAnsicht;
+          return (
+            <button
+              key={t.datum}
+              onClick={() => tagWaehlen(t.datum)}
+              className={`flex flex-col items-center rounded border py-1 text-xs ${aktiv ? "border-emerald-600 bg-emerald-600 text-white" : t.datum === heuteIso() ? "border-emerald-500 bg-white" : "border-linie bg-white"}`}
+            >
+              <span className="font-semibold">{t.kurz}</span>
+              <span className={aktiv ? "text-emerald-50" : "text-neutral-500"}>{datumKurz(t.datum)}</span>
+              <span className={`mt-0.5 h-4 min-w-4 rounded-full px-1 text-[10px] leading-4 ${n ? (aktiv ? "bg-white text-emerald-800" : "bg-emerald-100 text-emerald-800") : ""}`}>{n || ""}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div
+        className="grid gap-3 md:grid-cols-2 xl:grid-cols-4"
+        onTouchStart={(ev) => (wischStart.current = { x: ev.touches[0].clientX, y: ev.touches[0].clientY })}
+        onTouchEnd={(ev) => {
+          const st = wischStart.current;
+          wischStart.current = null;
+          if (!st || !tagAnsicht || window.matchMedia("(min-width: 768px)").matches) return;
+          const dx = ev.changedTouches[0].clientX - st.x;
+          const dy = ev.changedTouches[0].clientY - st.y;
+          if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) tagWaehlen(datumPlusTageIso(tagAnsicht, dx < 0 ? 1 : -1));
+        }}
+      >
         {tage.map((t) => {
           const anzahl = HALBTAGE.reduce((n, h) => n + (jeTag.get(`${t.datum}|${h.wert}`)?.length ?? 0), 0);
           const heute = t.datum === heuteIso();
           return (
-            <section key={t.datum} className={`flex flex-col gap-2 rounded border p-2 ${heute ? "border-emerald-500" : "border-linie"} ${anzahl ? "bg-sand" : "bg-neutral-50"}`}>
+            <section key={t.datum} className={`${t.datum === tagAnsicht ? "flex" : "hidden md:flex"} min-h-[50vh] flex-col gap-2 rounded border p-2 md:min-h-0 ${heute ? "border-emerald-500" : "border-linie"} ${anzahl ? "bg-sand" : "bg-neutral-50"}`}>
               <div className="flex items-baseline gap-2">
                 <h3 className="text-sm font-semibold">
                   {t.lang} {datumKurz(t.datum)}
