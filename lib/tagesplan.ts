@@ -11,6 +11,7 @@ import type {
   VtAbwesenheit,
   VtFeiertag,
   VtGrundplan,
+  VtGrundplanWechsel,
   VtHalbtag,
   VtStand,
   VtStandSaison,
@@ -23,6 +24,42 @@ import type {
 import { fahrerStandId, planKey } from "@/lib/vertrieb";
 
 export type Fahrzeug = { id: number; kennzeichen: string | null; bezeichnung: string };
+
+// Grundplan, der an "datum" gilt: Plan ab Saisonbeginn der Saison des
+// Datums, je Feld überschrieben vom letzten Wechsel mit ab_datum <= datum
+// (Paket 3, Nutzer 2026-12-03: der Grundplan wird nur AB einem Datum
+// geändert, die Vergangenheit bleibt). datum null = Saisonbeginn.
+export function grundplanAm(
+  grundplan: VtGrundplan[],
+  wechsel: VtGrundplanWechsel[],
+  saison: number,
+  datum: string | null
+): VtGrundplan[] {
+  const felder = new Map<string, VtGrundplan | null>();
+  for (const g of grundplan) if (g.saison_jahr === saison) felder.set(`${g.stand_id}|${g.wochentag}|${g.halbtag}`, g);
+  if (datum) {
+    const letzte = new Map<string, VtGrundplanWechsel>();
+    for (const w of wechsel) {
+      if (w.saison_jahr !== saison || w.ab_datum > datum) continue;
+      const k = `${w.stand_id}|${w.wochentag}|${w.halbtag}`;
+      const da = letzte.get(k);
+      if (!da || da.ab_datum < w.ab_datum) letzte.set(k, w);
+    }
+    for (const [k, w] of letzte)
+      felder.set(
+        k,
+        w.employee_id
+          ? { id: -w.id, saison_jahr: saison, stand_id: w.stand_id, wochentag: w.wochentag, halbtag: w.halbtag, employee_id: w.employee_id, ab_datum: w.ab_datum }
+          : null
+      );
+  }
+  return [...felder.values()].filter((g): g is VtGrundplan => !!g);
+}
+
+// Ist die Person an "datum" noch dabei? (vt_verkaeufer_saison.ausgeschieden_ab)
+export function nochDabei(pl: { ausgeschieden_ab?: string | null } | undefined, datum: string | null): boolean {
+  return !pl?.ausgeschieden_ab || (datum !== null && pl.ausgeschieden_ab > datum);
+}
 
 // ISO-Wochentag (1 = Mo ... 7 = So) eines Kalenderdatums "YYYY-MM-DD"
 export function wochentagVon(datum: string): number {

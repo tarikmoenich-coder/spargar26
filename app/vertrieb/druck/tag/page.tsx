@@ -18,7 +18,7 @@ import TourKarte from "@/components/TourKarte";
 import VertriebTabs from "@/components/VertriebTabs";
 import { datumPlusTageIso, heuteLokalIso } from "@/lib/datum";
 import { zeitInput, zeitKurz } from "@/lib/vertrieb";
-import { datumLang, tagesplanBerechnen, tagesplanStand, tourAenderungen } from "@/lib/tagesplan";
+import { datumLang, tagesplanBerechnen, tagesplanStand, tourAenderungen, grundplanAm } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
 
 function TagesplanDruck() {
@@ -45,7 +45,7 @@ function TagesplanDruck() {
         ? tagesplanBerechnen({
             datum,
             feiertage: d.feiertage,
-            grundplan: d.grundplan.filter((g) => g.saison_jahr === saisonVon(datum)),
+            grundplan: grundplanAm(d.grundplan, d.wechsel, saisonVon(datum), datum),
             zeiten: d.zeiten,
             aenderungen: d.aenderungen,
             abwesenheiten: d.abwesenheiten,

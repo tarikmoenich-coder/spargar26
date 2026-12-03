@@ -45,6 +45,8 @@ interface StandForm {
   // Eröffnung/Schluss in der Planungs-Saison (leer = ganze Saison)
   eroeffnung: string;
   schluss: string;
+  // Paket 4: zugeordnetes Firmenhandy (id als Text, leer = keins)
+  handy: string;
 }
 
 const STANDARD_ZEIT: Record<VtHalbtag, { von: string; bis: string }> = {
@@ -76,10 +78,17 @@ function leereForm(naechsteNummer: number): StandForm {
     zeiten: leeresRaster(),
     eroeffnung: "",
     schluss: "",
+    handy: "",
   };
 }
 
-function ausStand(s: VtStand, zeiten: VtStandZeit[], ss: VtStandSaison | undefined): StandForm {
+type Handy = { id: number; nummer: string; stand_id: number | null };
+
+function telLink(nummer: string): string {
+  return `tel:${nummer.replace(/[^0-9+]/g, "")}`;
+}
+
+function ausStand(s: VtStand, zeiten: VtStandZeit[], ss: VtStandSaison | undefined, handys: Handy[]): StandForm {
   const raster = leeresRaster();
   for (const z of zeiten.filter((z) => z.stand_id === s.id))
     raster[schluessel(z.wochentag, z.halbtag)] = { offen: true, von: zeitInput(z.von), bis: zeitInput(z.bis) };
@@ -95,6 +104,7 @@ function ausStand(s: VtStand, zeiten: VtStandZeit[], ss: VtStandSaison | undefin
     zeiten: raster,
     eroeffnung: ss?.eroeffnung ?? "",
     schluss: ss?.schluss ?? "",
+    handy: String(handys.find((h) => h.stand_id === s.id)?.id ?? ""),
   };
 }
 
@@ -129,16 +139,21 @@ export default function VertriebStaendePage() {
   const [speichert, setSpeichert] = useState(false);
   const [alleAusladen, setAlleAusladen] = useState("15");
   const [formFehler, setFormFehler] = useState<string | null>(null);
+  // Paket 4: Firmenhandys (nur Nummer + Stand, über vt_firmenhandys)
+  const [handys, setHandys] = useState<Handy[]>([]);
+  const [abSync, setAbSync] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
-    const [s, z, t, ts, ss] = await Promise.all([
+    const [s, z, t, ts, ss, fh] = await Promise.all([
       sb.from("vt_stand").select("*").order("nummer"),
       ladeAlleMitFehler<VtStandZeit>((von, bis) => sb.from("vt_stand_zeit").select("*").order("id").range(von, bis)),
       sb.from("vt_tour").select("*").order("nummer"),
       sb.from("vt_tour_stand").select("*"),
       sb.from("vt_stand_saison").select("*").eq("saison_jahr", planungsSaison()),
+      sb.rpc("vt_firmenhandys"),
     ]);
+    setHandys(fh.error ? [] : ((fh.data as Handy[]) ?? []));
     const err = s.error ?? z.error ?? t.error ?? ts.error;
     setFehler(err ? err.message : null);
     setStaende((s.data as VtStand[]) ?? []);
@@ -207,7 +222,7 @@ export default function VertriebStaendePage() {
   }
 
   function bearbeiten(s: VtStand) {
-    setForm(ausStand(s, zeiten, standSaison.find((x) => x.stand_id === s.id)));
+    setForm(ausStand(s, zeiten, standSaison.find((x) => x.stand_id === s.id), handys));
     setFormFehler(null);
     setBearbeite(s.id);
   }
@@ -225,6 +240,28 @@ export default function VertriebStaendePage() {
         for (const h of HALBTAGE) z[schluessel(tag, h.wert)] = { ...f.zeiten[schluessel(1, h.wert)] };
       return { ...f, zeiten: z };
     });
+  }
+
+  // Paket 4: Adressbuch "Vertrieb" in Nextcloud neu schreiben (Server-Route)
+  async function adressbuchSync() {
+    setAbSync("… wird aktualisiert");
+    const { data } = await getSupabaseClient().auth.getSession();
+    try {
+      const res = await fetch("/api/vertrieb-adressbuch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+        body: JSON.stringify({ saison }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return setAbSync(`Fehler: ${j.error ?? res.status}`);
+      setAbSync(
+        `Adressbuch aktualisiert: ${j.staende} Stände, ${j.personen} Verkäufer${j.geloescht ? `, ${j.geloescht} alte Kontakte entfernt` : ""}${
+          j.fehler ? ` · ${j.fehler} Fehler` : ""
+        }`
+      );
+    } catch (err) {
+      setAbSync(`Fehler: ${err instanceof Error ? err.message : "unbekannt"}`);
+    }
   }
 
   async function speichern(e: React.FormEvent) {
@@ -272,6 +309,16 @@ export default function VertriebStaendePage() {
       );
     }
     const standId = (res.data as { id: number }).id;
+
+    // Firmenhandy des Stands (nur wenn geändert)
+    const altHandy = String(handys.find((h) => h.stand_id === standId)?.id ?? "");
+    if (form.handy !== altHandy) {
+      const r = await sb.rpc("vt_firmenhandy_stand_setzen", { p_stand: standId, p_handy: form.handy ? Number(form.handy) : null });
+      if (r.error) {
+        setSpeichert(false);
+        return setFormFehler(`Stand gespeichert, Telefon nicht: ${r.error.message}`);
+      }
+    }
 
     // Eröffnung/Schluss der Saison: beide leer = ganze Saison (Zeile weg)
     const altSaison = standSaison.find((x) => x.stand_id === standId);
@@ -360,6 +407,19 @@ export default function VertriebStaendePage() {
         <label className="flex flex-col gap-1 text-sm" title="Minuten zum Aus- und Einladen an diesem Halt, bevor das Auto weiterfährt - zählt in die Ankunftszeiten der folgenden Stände">
           Ausladen (min)
           <input type="number" min={0} max={120} value={form.ausladen_min} onChange={(e) => setForm({ ...form, ausladen_min: e.target.value })} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm" title="Firmenhandy, das an diesem Stand liegt (Nummernpool unter Personal → Firmenhandys)">
+          Telefon (Firmenhandy)
+          <select value={form.handy} onChange={(e) => setForm({ ...form, handy: e.target.value })}>
+            <option value="">— keins —</option>
+            {handys
+              .filter((h) => h.stand_id === null || String(h.id) === form.handy || h.stand_id === (typeof bearbeite === "number" ? bearbeite : -1))
+              .map((h) => (
+                <option key={h.id} value={String(h.id)}>
+                  {h.nummer}
+                </option>
+              ))}
+          </select>
         </label>
         {darfPosition && (
           <>
@@ -505,6 +565,12 @@ export default function VertriebStaendePage() {
           {sichtbar.length} von {staende.length} Ständen
         </span>
         {darfPflegen && staende.length > 0 && (
+          <button className="btn-secondary" disabled={!!abSync && abSync.startsWith("…")} onClick={adressbuchSync} title="Stände mit Firmenhandy und Privatnummern der Verkäufer ins Nextcloud-Adressbuch „Vertrieb“ (nur Vertriebs-/Logistik-Handys)">
+            Adressbuch Vertrieb aktualisieren
+          </button>
+        )}
+        {abSync && <span className="text-xs text-neutral-600">{abSync}</span>}
+        {darfPflegen && staende.length > 0 && (
           <span className="ml-auto flex items-center gap-1.5">
             Ausladezeit für alle:
             <input type="number" min={0} max={120} value={alleAusladen} onChange={(e) => setAlleAusladen(e.target.value)} className="w-16" />
@@ -533,6 +599,7 @@ export default function VertriebStaendePage() {
                 <th>Tour So</th>
                 <th title={`Saison ${saison}: geöffnet ab / bis (leer = ganze Saison)`}>geöffnet {saison}</th>
                 <th title="Minuten zum Aus- und Einladen an diesem Halt">Ausladen</th>
+                <th>Telefon</th>
                 {WOCHENTAGE.map((t) => (
                   <th key={t.nr} className="text-center">
                     {t.kurz}
@@ -569,6 +636,18 @@ export default function VertriebStaendePage() {
                       <td className="whitespace-nowrap">{tourZelle("SO")}</td>
                       <td className="whitespace-nowrap text-xs">{geoeffnetZelle(s.id)}</td>
                       <td className="whitespace-nowrap text-xs tabular-nums">{s.ausladen_min ?? 15} min</td>
+                      <td className="whitespace-nowrap text-xs">
+                        {(() => {
+                          const h = handys.find((x) => x.stand_id === s.id);
+                          return h ? (
+                            <a href={telLink(h.nummer)} className="text-emerald-700 hover:underline">
+                              {h.nummer}
+                            </a>
+                          ) : (
+                            <span className="text-neutral-400">—</span>
+                          );
+                        })()}
+                      </td>
                       {WOCHENTAGE.map((t) => (
                         <td key={t.nr} className="whitespace-nowrap text-center text-xs leading-tight">
                           {HALBTAGE.map((h) => {

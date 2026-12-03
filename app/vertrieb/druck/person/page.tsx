@@ -13,7 +13,7 @@ import { Printer } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { datumPlusTageIso, heuteLokalIso } from "@/lib/datum";
 import { zeitKurz } from "@/lib/vertrieb";
-import { datumKurz, kalenderwoche, montagVon, tagesplanBerechnen, type TagesFeld, type Tagesplan } from "@/lib/tagesplan";
+import { datumKurz, kalenderwoche, montagVon, tagesplanBerechnen, type TagesFeld, type Tagesplan, grundplanAm } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
 
 const TAGNAME = ["", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
@@ -46,7 +46,7 @@ function Wochenzettel() {
       tagesplanBerechnen({
         datum,
         feiertage: d.feiertage,
-        grundplan: d.grundplan.filter((g) => g.saison_jahr === saisonVon(datum)),
+        grundplan: grundplanAm(d.grundplan, d.wechsel, saisonVon(datum), datum),
         zeiten: d.zeiten,
         aenderungen: d.aenderungen,
         abwesenheiten: d.abwesenheiten,

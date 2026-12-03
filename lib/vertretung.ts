@@ -7,7 +7,9 @@
 import type { VtHalbtag } from "@/lib/types";
 import { fahrerStandId } from "@/lib/vertrieb";
 import { datumPlusTageIso } from "@/lib/datum";
-import { montagVon, tagesplanBerechnen, type Tagesplan } from "@/lib/tagesplan";
+import { montagVon, tagesplanBerechnen, type Tagesplan, grundplanAm, nochDabei } from "@/lib/tagesplan";
+
+const datumKurzDE = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
 
 export interface BetroffenesFeld {
@@ -105,6 +107,8 @@ export function pruefen(
   const { d } = k;
   const saison = saisonVon(f.datum);
   if (emp === k.abwesend) return { status: "nein", gruende: ["ist selbst abwesend"] };
+  const pl = d.planung.find((x) => x.employee_id === emp && x.saison_jahr === saison);
+  if (!nochDabei(pl, f.datum)) return { status: "nein", gruende: [`ausgeschieden ab ${datumKurzDE(pl!.ausgeschieden_ab!)}`] };
   const abw = d.abwesenheiten.find((a) => a.employee_id === emp && a.von <= f.datum && a.bis >= f.datum && (a.halbtag === null || a.halbtag === f.halbtag));
   if (abw) {
     nein = true;
@@ -153,7 +157,14 @@ export function pruefen(
 // Verkäufer der Saison(en) im Zeitraum, ohne die abwesende Person
 export function kandidatenIds(d: TagesplanDaten, felder: BetroffenesFeld[], abwesend: string): string[] {
   const saisons = new Set(felder.map((f) => saisonVon(f.datum)));
-  return [...new Set(d.planung.filter((pl) => saisons.has(pl.saison_jahr) && pl.employee_id !== abwesend).map((pl) => pl.employee_id))];
+  const erster = felder.reduce<string | null>((m, f) => (m === null || f.datum < m ? f.datum : m), null);
+  return [
+    ...new Set(
+      d.planung
+        .filter((pl) => saisons.has(pl.saison_jahr) && pl.employee_id !== abwesend && nochDabei(pl, erster))
+        .map((pl) => pl.employee_id)
+    ),
+  ];
 }
 
 // Tagesänderungen, die als Vertretung für "emp" im Zeitraum eingetragen
@@ -174,7 +185,7 @@ export async function vertretungenImZeitraum(
     const tp = tagesplanBerechnen({
       datum: t,
       feiertage: d.feiertage,
-      grundplan: d.grundplan.filter((g) => g.saison_jahr === saisonVon(t)),
+      grundplan: grundplanAm(d.grundplan, d.wechsel, saisonVon(t), t),
       zeiten: d.zeiten,
       aenderungen: d.aenderungen,
       abwesenheiten: d.abwesenheiten,

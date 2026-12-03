@@ -7,6 +7,7 @@ import type {
   VtDruck,
   VtFeiertag,
   VtGrundplan,
+  VtGrundplanWechsel,
   VtStand,
   VtStandSaison,
   VtStandZeit,
@@ -39,6 +40,7 @@ export interface TagesplanDaten {
   touren: VtTour[];
   tourStaende: VtTourStand[];
   grundplan: VtGrundplan[];
+  wechsel: VtGrundplanWechsel[];
   feiertage: VtFeiertag[];
   aenderungen: VtTagAenderung[];
   tourTage: VtTourTag[];
@@ -46,13 +48,15 @@ export interface TagesplanDaten {
   fahrzeuge: Fahrzeug[];
   drucke: VtDruck[];
   standSaison: VtStandSaison[];
+  // private Nummern der Verkäufer (nur mit Vertriebs-Leserecht, sonst leer)
+  telefone: Map<string, string>;
   fehler: string | null;
 }
 
 // von/bis = "YYYY-MM-DD" (inklusive). Saison = Kalenderjahr der Daten.
 export async function tagesplanDatenLaden(sb: SupabaseClient, von: string, bis: string): Promise<TagesplanDaten> {
   const jahre = [...new Set([Number(von.slice(0, 4)), Number(bis.slice(0, 4))])];
-  const [p, fs, pl, v, s, z, t, ts, g, fe, ae, tt, ab, fz, dr, ss] = await Promise.all([
+  const [p, fs, pl, v, s, z, t, ts, g, fe, ae, tt, ab, fz, dr, ss, gw] = await Promise.all([
     ladeAlleSeiten<VtPerson>((a, b) =>
       sb.from("employees").select("id, personal_nr, name, vorname, fuehrerschein_b, geschlecht").eq("bereich", "VT").order("id").range(a, b)
     ),
@@ -72,8 +76,12 @@ export async function tagesplanDatenLaden(sb: SupabaseClient, von: string, bis: 
     sb.from("fahrzeug").select("id, kennzeichen, bezeichnung").order("bezeichnung"),
     sb.from("vt_druck").select("*").gte("datum", von).lte("datum", bis).order("gedruckt_am", { ascending: false }),
     sb.from("vt_stand_saison").select("*").in("saison_jahr", jahre),
+    ladeAlleMitFehler<VtGrundplanWechsel>((a, b) => sb.from("vt_grundplan_wechsel").select("*").in("saison_jahr", jahre).order("id").range(a, b)),
   ]);
-  const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error ?? fe.error ?? ae.error ?? tt.error ?? ab.error ?? dr.error ?? ss.error;
+  const tel = await Promise.all(jahre.map((j) => sb.rpc("vt_verkaeufer_telefone", { p_saison: j })));
+  const telefone = new Map<string, string>();
+  for (const r of tel) for (const x of (r.data as { employee_id: string; telefon: string }[] | null) ?? []) telefone.set(x.employee_id, x.telefon);
+  const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error ?? fe.error ?? ae.error ?? tt.error ?? ab.error ?? dr.error ?? ss.error ?? gw.error;
   return {
     personen: p,
     fsDoku: fs,
@@ -84,6 +92,7 @@ export async function tagesplanDatenLaden(sb: SupabaseClient, von: string, bis: 
     touren: (t.data as VtTour[]) ?? [],
     tourStaende: (ts.data as VtTourStand[]) ?? [],
     grundplan: (g.data as VtGrundplan[]) ?? [],
+    wechsel: (gw.data as VtGrundplanWechsel[]) ?? [],
     feiertage: (fe.data as VtFeiertag[]) ?? [],
     aenderungen: (ae.data as VtTagAenderung[]) ?? [],
     tourTage: (tt.data as VtTourTag[]) ?? [],
@@ -91,6 +100,7 @@ export async function tagesplanDatenLaden(sb: SupabaseClient, von: string, bis: 
     fahrzeuge: fz.error ? [] : ((fz.data as Fahrzeug[]) ?? []),
     drucke: (dr.data as VtDruck[]) ?? [],
     standSaison: (ss.data as VtStandSaison[]) ?? [],
+    telefone,
     fehler: err ? err.message : null,
   };
 }

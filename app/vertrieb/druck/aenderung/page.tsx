@@ -17,7 +17,7 @@ import { useProfile } from "@/lib/useProfile";
 import { darf } from "@/lib/rollen";
 import TourKarte from "@/components/TourKarte";
 import { heuteLokalIso } from "@/lib/datum";
-import { datumLang, tagesplanBerechnen, tagesplanStand, tourAenderungen } from "@/lib/tagesplan";
+import { datumLang, tagesplanBerechnen, tagesplanStand, tourAenderungen, grundplanAm } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
 
 function Aenderungszettel() {
@@ -46,7 +46,7 @@ function Aenderungszettel() {
         ? tagesplanBerechnen({
             datum,
             feiertage: d.feiertage,
-            grundplan: d.grundplan.filter((g) => g.saison_jahr === saisonVon(datum)),
+            grundplan: grundplanAm(d.grundplan, d.wechsel, saisonVon(datum), datum),
             zeiten: d.zeiten,
             aenderungen: d.aenderungen,
             abwesenheiten: d.abwesenheiten,

@@ -17,7 +17,7 @@
 // - Fortschritt je Stand/Tour, Filter, Sonntag ausblendbar, fester Kopf.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Car, CalendarRange, ChevronDown, ChevronRight, GripVertical, PanelRightClose, PanelRightOpen, Printer, UserPlus, X } from "lucide-react";
+import { Car, CalendarRange, ChevronDown, ChevronRight, GripVertical, PanelRightClose, PanelRightOpen, Phone, Printer, UserMinus, UserPlus, X } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
 import { darf } from "@/lib/rollen";
@@ -28,6 +28,7 @@ import StandZeitenDialog from "@/components/StandZeitenDialog";
 import type {
   FuehrerscheinEintrag,
   VtGrundplan,
+  VtGrundplanWechsel,
   VtHalbtag,
   VtStand,
   VtStandSaison,
@@ -50,7 +51,7 @@ import {
   zeitKurz,
 } from "@/lib/vertrieb";
 import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
-import { saisonText } from "@/lib/tagesplan";
+import { grundplanAm, nochDabei, saisonText } from "@/lib/tagesplan";
 import { sucheNormal } from "@/lib/suche";
 import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
 
@@ -70,6 +71,10 @@ const DND_STAND = "application/x-spargar-stand";
 const POP_BREITE = 360;
 const POP_HOEHE = 420;
 
+function datumDE(iso: string, mitJahr = false): string {
+  return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${mitJahr ? iso.slice(0, 4) : ""}`;
+}
+
 const SCHRAFFUR = {
   backgroundImage: "repeating-linear-gradient(135deg, transparent 0 5px, rgba(0,0,0,0.045) 5px 6px)",
 };
@@ -87,7 +92,14 @@ export default function VertriebGrundplanPage() {
   const [zeiten, setZeiten] = useState<VtStandZeit[]>([]);
   const [touren, setTouren] = useState<VtTour[]>([]);
   const [tourStaende, setTourStaende] = useState<VtTourStand[]>([]);
-  const [plan, setPlan] = useState<VtGrundplan[]>([]);
+  // Paket 3 (Nutzer 2026-12-03): Grundplan ab Saisonbeginn + Wechsel ab Datum.
+  // "ab" = angezeigter/bearbeiteter Stand; null = ab Saisonbeginn.
+  const [basis, setBasis] = useState<VtGrundplan[]>([]);
+  const [wechsel, setWechsel] = useState<VtGrundplanWechsel[]>([]);
+  const [ab, setAb] = useState<string | null>(null);
+  const [abGesetzt, setAbGesetzt] = useState(false);
+  // Paket 4: private Nummern der Verkäufer (nur über vt_verkaeufer_telefone)
+  const [telefone, setTelefone] = useState<Map<string, string>>(new Map());
   const [standSaison, setStandSaison] = useState<VtStandSaison[]>([]);
   // Klick auf den Standnamen: Öffnungszeiten + Saison bearbeiten
   const [standDialog, setStandDialog] = useState<number | null>(null);
@@ -161,7 +173,7 @@ export default function VertriebGrundplanPage() {
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
-    const [p, fs, pl, v, s, z, t, ts, g, ss] = await Promise.all([
+    const [p, fs, pl, v, s, z, t, ts, g, ss, gw] = await Promise.all([
       // seitenweise - PostgREST liefert je Abfrage höchstens 1000 Zeilen
       ladeAlleSeiten<Person>((von, bis) =>
         sb
@@ -186,8 +198,11 @@ export default function VertriebGrundplanPage() {
         sb.from("vt_grundplan").select("*").eq("saison_jahr", saison).order("id").range(von, bis)
       ),
       sb.from("vt_stand_saison").select("*").eq("saison_jahr", saison),
+      ladeAlleMitFehler<VtGrundplanWechsel>((von, bis) =>
+        sb.from("vt_grundplan_wechsel").select("*").eq("saison_jahr", saison).order("id").range(von, bis)
+      ),
     ]);
-    const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error;
+    const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error ?? gw.error;
     setFehler(err ? err.message : null);
     setPersonen(p);
     setFsDoku(fs);
@@ -197,7 +212,10 @@ export default function VertriebGrundplanPage() {
     setZeiten((z.data as VtStandZeit[]) ?? []);
     setTouren((t.data as VtTour[]) ?? []);
     setTourStaende((ts.data as VtTourStand[]) ?? []);
-    setPlan((g.data as VtGrundplan[]) ?? []);
+    setBasis((g.data as VtGrundplan[]) ?? []);
+    setWechsel(gw.data);
+    const tel = await sb.rpc("vt_verkaeufer_telefone", { p_saison: saison });
+    setTelefone(new Map(((tel.data as { employee_id: string; telefon: string }[] | null) ?? []).map((x) => [x.employee_id, x.telefon])));
     setStandSaison(ss.error ? [] : ((ss.data as VtStandSaison[]) ?? []));
     setLoading(false);
   }, [saison]);
@@ -207,8 +225,59 @@ export default function VertriebGrundplanPage() {
     load();
   }, [load]);
 
+  // Läuft die Saison schon, wird ab heute geändert - nie aus Versehen rückwirkend
+  // (Saisonbeginn = früheste Eröffnung laut Stand-Saison).
+  const saisonBeginn = useMemo(() => {
+    const d = standSaison.map((x) => x.eroeffnung).filter((x): x is string => !!x).sort();
+    return d[0] ?? null;
+  }, [standSaison]);
+  const heute = new Date().toLocaleDateString("sv-SE");
+  const saisonLaeuft = Number(heute.slice(0, 4)) === saison && (saisonBeginn === null ? true : heute >= saisonBeginn);
+  useEffect(() => {
+    if (loading || abGesetzt) return;
+    setAb(saisonLaeuft ? heute : null);
+    setAbGesetzt(true);
+  }, [loading, abGesetzt, saisonLaeuft, heute]);
+
+  const plan = useMemo(() => grundplanAm(basis, wechsel, saison, ab), [basis, wechsel, saison, ab]);
+  // Wechsel-Daten der Saison (für die Auswahl "Plan gültig ab")
+  const wechselDaten = useMemo(() => [...new Set(wechsel.map((w) => w.ab_datum))].sort(), [wechsel]);
+  // Wechsel genau am angezeigten Datum (zum Zurücknehmen) und später geplante je Feld
+  const wechselAm = useMemo(
+    () => new Map(wechsel.filter((w) => ab !== null && w.ab_datum === ab).map((w) => [planKey(w.stand_id, w.wochentag, w.halbtag), w])),
+    [wechsel, ab]
+  );
+  // Feld ist durch einen Wechsel (am oder vor dem angezeigten Datum) so besetzt
+  const wechselAktiv = useMemo(() => {
+    const m = new Map<string, VtGrundplanWechsel>();
+    if (ab === null) return m;
+    for (const w of wechsel) {
+      if (w.ab_datum > ab) continue;
+      const k = planKey(w.stand_id, w.wochentag, w.halbtag);
+      const da = m.get(k);
+      if (!da || w.ab_datum > da.ab_datum) m.set(k, w);
+    }
+    return m;
+  }, [wechsel, ab]);
+  const spaeter = useMemo(() => {
+    const m = new Map<string, VtGrundplanWechsel>();
+    for (const w of wechsel) {
+      if (ab !== null && w.ab_datum <= ab) continue;
+      const k = planKey(w.stand_id, w.wochentag, w.halbtag);
+      const da = m.get(k);
+      if (!da || w.ab_datum < da.ab_datum) m.set(k, w);
+    }
+    return m;
+  }, [wechsel, ab]);
+  // Verkäufer, die am angezeigten Datum noch dabei sind
+  const planungAktiv = useMemo(() => planung.filter((pl) => nochDabei(pl, ab ?? saisonBeginn ?? `${saison}-01-01`)), [planung, ab, saisonBeginn, saison]);
+
   // --- abgeleitete Daten ---------------------------------------------------
   const personById = useMemo(() => new Map(personen.map((p) => [p.id, p])), [personen]);
+  const ausgeschiedene = useMemo(
+    () => planung.filter((pl) => !planungAktiv.includes(pl)).map((pl) => ({ pl, p: personById.get(pl.employee_id) })).filter((x) => !!x.p),
+    [planung, planungAktiv, personById]
+  );
   const standById = useMemo(() => new Map(staende.map((s) => [s.id, s])), [staende]);
   const personName = useCallback(
     (id: string) => {
@@ -438,21 +507,69 @@ export default function VertriebGrundplanPage() {
   // Feld-Modus: bewusst gewählt -> überschreibt, verschiebt die Person von
   // einem anderen Stand her und trägt auch bei "kann nicht" ein (wird rot).
   // Zeilen-Modus (Stammbesetzung): nur passende Felder, nichts verschieben.
-  async function eintragen(felder: Feld[], empId: string | null, modus: "feld" | "zeile", ueberschreiben: boolean) {
+  // Felder auf Personen setzen (null = leer). Ohne Datum wird der Plan ab
+  // Saisonbeginn geändert, mit Datum entsteht je Feld ein Wechsel ab diesem
+  // Tag (gleicht er dem Stand am Vortag, wird er wieder entfernt).
+  async function felderSetzen(liste: { feld: Feld; emp: string | null }[]): Promise<string | null> {
     const sb = getSupabaseClient();
+    if (!liste.length) return null;
+    if (ab === null) {
+      const loeschen = liste
+        .filter((x) => x.emp === null)
+        .map((x) => basis.find((g) => g.stand_id === x.feld.stand_id && g.wochentag === x.feld.wochentag && g.halbtag === x.feld.halbtag)?.id)
+        .filter((x): x is number => x != null);
+      if (loeschen.length) {
+        const { error } = await sb.from("vt_grundplan").delete().in("id", loeschen);
+        if (error) return error.message;
+      }
+      const neu = liste
+        .filter((x) => x.emp !== null)
+        .map((x) => ({ saison_jahr: saison, stand_id: x.feld.stand_id, wochentag: x.feld.wochentag, halbtag: x.feld.halbtag, employee_id: x.emp! }));
+      if (neu.length) {
+        const { error } = await sb.from("vt_grundplan").upsert(neu, { onConflict: "saison_jahr,stand_id,wochentag,halbtag" });
+        if (error) return error.message;
+      }
+      return null;
+    }
+    const vortag = new Date(`${ab}T12:00:00Z`);
+    vortag.setUTCDate(vortag.getUTCDate() - 1);
+    const vorher = new Map(
+      grundplanAm(basis, wechsel, saison, vortag.toISOString().slice(0, 10)).map((g) => [planKey(g.stand_id, g.wochentag, g.halbtag), g.employee_id])
+    );
+    const zuruecknehmen: number[] = [];
+    const neu: Omit<VtGrundplanWechsel, "id">[] = [];
+    for (const x of liste) {
+      const k = planKey(x.feld.stand_id, x.feld.wochentag, x.feld.halbtag);
+      if ((vorher.get(k) ?? null) === x.emp) {
+        const w = wechselAm.get(k);
+        if (w) zuruecknehmen.push(w.id);
+      } else neu.push({ saison_jahr: saison, stand_id: x.feld.stand_id, wochentag: x.feld.wochentag, halbtag: x.feld.halbtag, ab_datum: ab, employee_id: x.emp });
+    }
+    if (zuruecknehmen.length) {
+      const { error } = await sb.from("vt_grundplan_wechsel").delete().in("id", zuruecknehmen);
+      if (error) return error.message;
+    }
+    if (neu.length) {
+      const { error } = await sb.from("vt_grundplan_wechsel").upsert(neu, { onConflict: "saison_jahr,stand_id,wochentag,halbtag,ab_datum" });
+      if (error) return error.message;
+    }
+    return null;
+  }
+
+  // Feld-Modus: bewusst gewählt -> überschreibt, verschiebt die Person von
+  // einem anderen Stand her und trägt auch bei "kann nicht" ein (wird rot).
+  // Zeilen-Modus (Stammbesetzung): nur passende Felder, nichts verschieben.
+  async function eintragen(felder: Feld[], empId: string | null, modus: "feld" | "zeile", ueberschreiben: boolean) {
     setFehler(null);
     setMeldung(null);
     if (empId === null) {
-      const ids = felder.map((f) => planMap.get(planKey(f.stand_id, f.wochentag, f.halbtag))?.id).filter((x): x is number => x != null);
-      if (ids.length) {
-        const { error } = await sb.from("vt_grundplan").delete().in("id", ids);
-        if (error) setFehler(error.message);
-      }
+      const err = await felderSetzen(felder.filter((f) => planMap.has(planKey(f.stand_id, f.wochentag, f.halbtag))).map((feld) => ({ feld, emp: null })));
+      if (err) setFehler(err);
       await load();
       return;
     }
-    const loeschen: number[] = [];
-    const neu: Omit<VtGrundplan, "id">[] = [];
+    const liste: { feld: Feld; emp: string | null }[] = [];
+    let anzahl = 0;
     let uebersprungen = 0;
     for (const f of felder) {
       const key = planKey(f.stand_id, f.wochentag, f.halbtag);
@@ -465,23 +582,15 @@ export default function VertriebGrundplanPage() {
           uebersprungen++;
           continue;
         }
-      } else if (anderswo) loeschen.push(woanders.id);
-      neu.push({ saison_jahr: saison, stand_id: f.stand_id, wochentag: f.wochentag, halbtag: f.halbtag, employee_id: empId });
+      } else if (anderswo) liste.push({ feld: { stand_id: woanders.stand_id, wochentag: woanders.wochentag, halbtag: woanders.halbtag }, emp: null });
+      liste.push({ feld: f, emp: empId });
+      anzahl++;
     }
-    if (loeschen.length) {
-      const { error } = await sb.from("vt_grundplan").delete().in("id", loeschen);
-      if (error) {
-        setFehler(error.message);
-        return load();
-      }
-    }
-    if (neu.length) {
-      const { error } = await sb.from("vt_grundplan").upsert(neu, { onConflict: "saison_jahr,stand_id,wochentag,halbtag" });
-      if (error) setFehler(error.message);
-    }
+    const err = await felderSetzen(liste);
+    if (err) setFehler(err);
     if (modus === "zeile")
       setMeldung(
-        `${personName(empId)}: ${neu.length} Halbtag${neu.length === 1 ? "" : "e"} eingetragen` +
+        `${personName(empId)}: ${anzahl} Halbtag${anzahl === 1 ? "" : "e"} eingetragen` +
           (uebersprungen ? `, ${uebersprungen} übersprungen (belegt, kann nicht oder steht dann woanders)` : "")
       );
     await load();
@@ -491,20 +600,73 @@ export default function VertriebGrundplanPage() {
   // Person nicht "kann nicht" gemeldet hat und zur Zeit frei ist.
   async function montagUebernehmen() {
     const belegt = new Set(plan.map((g) => `${g.employee_id}|${g.wochentag}|${g.halbtag}`));
-    const neu: Omit<VtGrundplan, "id">[] = [];
+    const liste: { feld: Feld; emp: string | null }[] = [];
     for (const g of plan.filter((x) => x.wochentag === 1))
       for (const tag of [2, 3, 4, 5, 6]) {
         const key = planKey(g.stand_id, tag, g.halbtag);
         const pk = `${g.employee_id}|${tag}|${g.halbtag}`;
         if (!offen.has(key) || planMap.has(key) || belegt.has(pk) || kann(g.employee_id, tag, g.halbtag) === false) continue;
         belegt.add(pk);
-        neu.push({ saison_jahr: saison, stand_id: g.stand_id, wochentag: tag, halbtag: g.halbtag, employee_id: g.employee_id });
+        liste.push({ feld: { stand_id: g.stand_id, wochentag: tag, halbtag: g.halbtag }, emp: g.employee_id });
       }
-    if (!neu.length) return setFehler("Nichts zu übernehmen - alle passenden Felder Di–Sa sind schon belegt.");
-    if (!confirm(`${neu.length} leere Felder (Di–Sa) mit der Montagsbesetzung füllen?`)) return;
-    const { error } = await getSupabaseClient().from("vt_grundplan").insert(neu);
-    if (error) setFehler(error.message);
+    if (!liste.length) return setFehler("Nichts zu übernehmen - alle passenden Felder Di–Sa sind schon belegt.");
+    if (!confirm(`${liste.length} leere Felder (Di–Sa) mit der Montagsbesetzung füllen${ab ? ` (ab ${datumDE(ab)})` : ""}?`)) return;
+    const err = await felderSetzen(liste);
+    if (err) setFehler(err);
     load();
+  }
+
+  // Wechsel am angezeigten Datum für Felder zurücknehmen (wieder wie am Vortag)
+  async function wechselZuruecknehmen(felder: Feld[]) {
+    const ids = felder.map((f) => wechselAm.get(planKey(f.stand_id, f.wochentag, f.halbtag))?.id).filter((x): x is number => x != null);
+    if (!ids.length) return;
+    const { error } = await getSupabaseClient().from("vt_grundplan_wechsel").delete().in("id", ids);
+    if (error) setFehler(error.message);
+    await load();
+  }
+
+  // Person scheidet aus: Datum merken und auf Wunsch alle ihre Felder ab dem Tag leeren
+  async function ausscheiden(empId: string) {
+    const pl = planung.find((x) => x.employee_id === empId);
+    if (!pl) return;
+    const vorschlag = pl.ausgeschieden_ab ?? ab ?? heute;
+    const eingabe = prompt(
+      `${personName(empId)} scheidet aus ab (TT.MM.JJJJ) - leer lassen = doch nicht ausgeschieden:`,
+      datumDE(vorschlag, true)
+    );
+    if (eingabe === null) return;
+    const t = eingabe.trim();
+    let datum: string | null = null;
+    if (t) {
+      const m = t.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+      if (!m) return setFehler("Bitte das Datum als TT.MM.JJJJ eingeben.");
+      datum = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+      if (Number(m[3]) !== saison) return setFehler(`Das Datum muss in der Saison ${saison} liegen.`);
+    }
+    const sb = getSupabaseClient();
+    const { error } = await sb.from("vt_verkaeufer_saison").update({ ausgeschieden_ab: datum }).eq("id", pl.id);
+    if (error) return setFehler(error.message);
+    if (datum) {
+      // Felder, auf denen die Person ab dem Datum (oder durch spätere Wechsel) steht
+      const felder = new Map<string, Feld>();
+      for (const g of grundplanAm(basis, wechsel, saison, datum))
+        if (g.employee_id === empId) felder.set(planKey(g.stand_id, g.wochentag, g.halbtag), g);
+      const spaetere = wechsel.filter((w) => w.employee_id === empId && w.ab_datum > datum!);
+      if ((felder.size || spaetere.length) && confirm(`${personName(empId)} steht ab ${datumDE(datum)} noch auf ${felder.size} Halbtag${felder.size === 1 ? "" : "en"}${spaetere.length ? ` (+${spaetere.length} spätere Wechsel)` : ""}. Diese ab ${datumDE(datum)} leeren?`)) {
+        const neu = [...felder.values()].map((f) => ({ saison_jahr: saison, stand_id: f.stand_id, wochentag: f.wochentag, halbtag: f.halbtag, ab_datum: datum!, employee_id: null }));
+        if (neu.length) {
+          const r = await sb.from("vt_grundplan_wechsel").upsert(neu, { onConflict: "saison_jahr,stand_id,wochentag,halbtag,ab_datum" });
+          if (r.error) setFehler(r.error.message);
+        }
+        if (spaetere.length) {
+          const r = await sb.from("vt_grundplan_wechsel").update({ employee_id: null }).in("id", spaetere.map((w) => w.id));
+          if (r.error) setFehler(r.error.message);
+        }
+        setAb(datum);
+        setMeldung(`${personName(empId)} ab ${datumDE(datum)} ausgeschieden, Felder geleert - jetzt neu besetzen.`);
+      } else setMeldung(`${personName(empId)} ab ${datumDE(datum)} ausgeschieden.`);
+    } else setMeldung(`${personName(empId)} ist wieder dabei.`);
+    await load();
   }
 
   // --- Auswahl öffnen / bewegen -----------------------------------------------
@@ -555,7 +717,7 @@ export default function VertriebGrundplanPage() {
     if (!auswahl) return [];
     const felder = zielFelder(auswahl).filter((f) => offen.has(planKey(f.stand_id, f.wochentag, f.halbtag)));
     const q = sucheNormal(suche);
-    return planung
+    return planungAktiv
       .map((pl) => ({ p: personById.get(pl.employee_id), max: pl.max_halbtage_woche ?? null }))
       .filter((x): x is { p: Person; max: number | null } => !!x.p)
       .filter(({ p }) => !q || sucheNormal(`${p.vorname} ${p.name} ${p.personal_nr}`).includes(q))
@@ -599,7 +761,7 @@ export default function VertriebGrundplanPage() {
         return { p, max, anz, status, woandersN, woandersStand, passt, gesamt: felder.length, rang };
       })
       .sort((a, b) => a.rang - b.rang || a.p.name.localeCompare(b.p.name, "de"));
-  }, [auswahl, suche, planung, personById, kann, personBelegt, planMap, anzahlJePerson, zielFelder, offen]);
+  }, [auswahl, suche, planungAktiv, personById, kann, personBelegt, planMap, anzahlJePerson, zielFelder, offen]);
 
   function waehlen(empId: string, perTastatur: boolean) {
     if (!auswahl) return;
@@ -813,7 +975,7 @@ export default function VertriebGrundplanPage() {
   const leiste = useMemo(() => {
     const q = sucheNormal(leisteSuche);
     const sichtTage = tage.map((t) => t.nr);
-    return planung
+    return planungAktiv
       .map((pl) => ({ p: personById.get(pl.employee_id), max: pl.max_halbtage_woche ?? null }))
       .filter((x): x is { p: Person; max: number | null } => !!x.p)
       .filter(({ p }) => !q || sucheNormal(`${p.vorname} ${p.name} ${p.personal_nr}`).includes(q))
@@ -828,7 +990,7 @@ export default function VertriebGrundplanPage() {
       .sort((a, b) =>
         leisteSort === "name" ? a.p.name.localeCompare(b.p.name, "de") : b.frei - a.frei || a.p.name.localeCompare(b.p.name, "de")
       );
-  }, [planung, personById, leisteSuche, nurFs, hatFuehrerschein, kann, anzahlJePerson, leisteSort, tage]);
+  }, [planungAktiv, personById, leisteSuche, nurFs, hatFuehrerschein, kann, anzahlJePerson, leisteSort, tage]);
 
   // --- Darstellung einer Zelle ------------------------------------------------
   function chip(empId: string) {
@@ -846,7 +1008,7 @@ export default function VertriebGrundplanPage() {
           gedimmt ? "opacity-30" : ""
         } ${markierePerson === empId ? "ring-2 ring-emerald-700" : ""}`}
         style={farbe(empId)}
-        title={personName(empId)}
+        title={`${personName(empId)}${telefone.get(empId) ? ` · ${telefone.get(empId)}` : ""}`}
       >
         {fs && <Car className="h-3 w-3 shrink-0" />}
         <span className="truncate">{kurzName(empId)}</span>
@@ -918,6 +1080,20 @@ export default function VertriebGrundplanPage() {
           }`}
         >
           {eintrag ? chip(eintrag.employee_id) : istOffen ? leerInhalt(s.id, tag, u === "TAG" ? "VM" : u, nurWare) : null}
+          {(() => {
+            const wa = keys.map((k) => wechselAktiv.get(k)).find(Boolean);
+            const sp = keys.map((k) => spaeter.get(k)).filter((x): x is VtGrundplanWechsel => !!x).sort((a, b) => a.ab_datum.localeCompare(b.ab_datum))[0];
+            if (!wa && !sp) return null;
+            return (
+              <div className="text-[9px] leading-none text-violet-700">
+                {wa && <span title={`seit ${datumDE(wa.ab_datum, true)} so besetzt (Wechsel)`}>ab {datumDE(wa.ab_datum)}</span>}
+                {wa && sp && " "}
+                {sp && (
+                  <span title={`ab ${datumDE(sp.ab_datum, true)}: ${sp.employee_id ? personName(sp.employee_id) : "unbesetzt"}`}>→ {datumDE(sp.ab_datum)}</span>
+                )}
+              </div>
+            );
+          })()}
         </td>
       );
     };
@@ -948,18 +1124,60 @@ export default function VertriebGrundplanPage() {
       <PageHeader
         icon={CalendarRange}
         titel={`Grundplan ${saison}`}
-        beschreibung={`Wer steht wann an welchem Stand - gilt die ganze Saison.${
+        beschreibung={`Wer steht wann an welchem Stand. Änderungen gelten ab dem gewählten Datum, frühere Tage bleiben, wie sie waren.${
           darfPflegen ? " Feld anklicken = einen Tag planen, Personen-Symbol am Stand = ganze Woche auf einmal, Standname anklicken = Öffnungszeiten und Saison." : ""
         }`}
         aktionen={
           <>
-            <select value={saison} onChange={(e) => setSaison(Number(e.target.value))} className="print:hidden">
+            <select
+              value={saison}
+              onChange={(e) => {
+                setLoading(true);
+                setAbGesetzt(false);
+                setSaison(Number(e.target.value));
+              }}
+              className="print:hidden"
+            >
               {saisonen.map((s) => (
                 <option key={s} value={s}>
                   Saison {s}
                 </option>
               ))}
             </select>
+            <label className="flex items-center gap-1 text-sm print:hidden" title="Welcher Stand des Plans gezeigt und bearbeitet wird. Leer = ab Saisonbeginn.">
+              gültig ab
+              <input
+                type="date"
+                value={ab ?? ""}
+                min={`${saison}-01-01`}
+                max={`${saison}-12-31`}
+                onChange={(e) => {
+                  setAbGesetzt(true);
+                  setAb(e.target.value && e.target.value.startsWith(String(saison)) ? e.target.value : null);
+                }}
+                className="w-36"
+              />
+            </label>
+            {(wechselDaten.length > 0 || ab !== null) && (
+              <select
+                className="print:hidden"
+                value=""
+                onChange={(e) => {
+                  setAbGesetzt(true);
+                  setAb(e.target.value === "-" ? null : e.target.value);
+                }}
+                title="Zu einem Datum springen"
+              >
+                <option value="">springen …</option>
+                <option value="-">Saisonbeginn</option>
+                {Number(heute.slice(0, 4)) === saison && <option value={heute}>heute</option>}
+                {wechselDaten.map((d) => (
+                  <option key={d} value={d}>
+                    Wechsel ab {datumDE(d, true)}
+                  </option>
+                ))}
+              </select>
+            )}
             {darfPflegen && (
               <button className="btn-secondary print:hidden" onClick={montagUebernehmen} title="Leere Felder Di–Sa mit der Montagsbesetzung füllen">
                 Montag → Di–Sa
@@ -973,6 +1191,16 @@ export default function VertriebGrundplanPage() {
         }
       />
       {fehler && <p className="text-sm text-beere-600">{fehler}</p>}
+      {!loading && (
+        <p className={`text-sm ${ab === null && saisonLaeuft ? "font-medium text-amber-700" : "text-neutral-600"}`}>
+          {ab === null
+            ? saisonLaeuft
+              ? "⚠ Plan ab Saisonbeginn: Änderungen gelten auch für schon vergangene Tage. Für Wechsel während der Saison oben ein Datum wählen."
+              : `Plan ab Saisonbeginn ${saison}.`
+            : `Plan gültig ab ${datumDE(ab, true)}: Änderungen gelten ab diesem Tag bis zum nächsten Wechsel, frühere Tage bleiben unverändert.`}
+          {spaeter.size > 0 && <span className="text-neutral-500"> · {spaeter.size} Feld{spaeter.size === 1 ? "" : "er"} ändern sich später (→ Datum im Feld).</span>}
+        </p>
+      )}
       {meldung && (
         <p className="flex items-center gap-2 text-sm text-emerald-700 print:hidden">
           {meldung}
@@ -1352,6 +1580,28 @@ export default function VertriebGrundplanPage() {
                           {p.name}, {p.vorname}
                         </span>
                         {hatFuehrerschein(p.id) && <Car className="h-3 w-3 shrink-0 text-neutral-500" />}
+                        {telefone.get(p.id) && (
+                          <a
+                            href={`tel:${telefone.get(p.id)!.replace(/[^0-9+]/g, "")}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="shrink-0 text-neutral-400 hover:text-emerald-700"
+                            title={`privat: ${telefone.get(p.id)}`}
+                          >
+                            <Phone className="h-3 w-3" />
+                          </a>
+                        )}
+                        {darfPflegen && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              ausscheiden(p.id);
+                            }}
+                            className="hidden shrink-0 text-neutral-400 hover:text-beere-700 group-hover/p:inline"
+                            title="Scheidet aus ab …"
+                          >
+                            <UserMinus className="h-3 w-3" />
+                          </button>
+                        )}
                         <span
                           className={`ml-auto shrink-0 tabular-nums ${
                             max != null && anz > max ? "font-semibold text-beere-700" : voll ? "text-emerald-700" : anz > 0 ? "text-neutral-700" : "text-neutral-400"
@@ -1384,6 +1634,24 @@ export default function VertriebGrundplanPage() {
                 );
               })}
               {leiste.length === 0 && <div className="px-1 py-2 text-sm text-neutral-500">Niemand gefunden.</div>}
+              {ausgeschiedene.length > 0 && (
+                <div className="mt-2 border-t border-linie px-1 pt-1 text-[11px] text-neutral-500">
+                  <div className="font-medium">Ausgeschieden</div>
+                  {ausgeschiedene.map(({ pl, p }) => (
+                    <div key={pl.id} className="flex items-center gap-1">
+                      <span className="truncate">
+                        {p!.name}, {p!.vorname}
+                      </span>
+                      <span className="ml-auto shrink-0">ab {datumDE(pl.ausgeschieden_ab!)}</span>
+                      {darfPflegen && (
+                        <button className="shrink-0 underline hover:text-emerald-700" onClick={() => ausscheiden(pl.employee_id)}>
+                          ändern
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <p className="text-[10px] leading-snug text-neutral-500">
               Kästchen je Halbtag: kräftig = verplant, grün = kann, rot = kann nicht, grau = unbekannt. Zahl = verplant / höchstens (sonst: kann).
@@ -1512,11 +1780,28 @@ export default function VertriebGrundplanPage() {
               {kandidaten.length === 0 && <div className="px-1 py-2 text-sm text-neutral-500">Niemand gefunden.</div>}
             </div>
 
-            {belegteDerAuswahl > 0 && (
-              <button className="btn-secondary self-start text-xs" onClick={leeren}>
-                {auswahl.art === "zeile" ? `Zeile leeren (${belegteDerAuswahl})` : "Feld leeren"}
-              </button>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {belegteDerAuswahl > 0 && (
+                <button className="btn-secondary self-start text-xs" onClick={leeren}>
+                  {auswahl.art === "zeile" ? `Zeile leeren (${belegteDerAuswahl})` : "Feld leeren"}
+                  {ab ? ` ab ${datumDE(ab)}` : ""}
+                </button>
+              )}
+              {ab !== null && felderDerAuswahl.some((f) => wechselAm.has(planKey(f.stand_id, f.wochentag, f.halbtag))) && (
+                <button
+                  className="btn-secondary self-start text-xs"
+                  title="Wieder so wie am Tag davor"
+                  onClick={() => {
+                    const f = felderDerAuswahl;
+                    setAuswahl(null);
+                    wechselZuruecknehmen(f);
+                  }}
+                >
+                  Wechsel ab {datumDE(ab)} zurücknehmen
+                </button>
+              )}
+            </div>
+            {ab !== null && <p className="text-[11px] text-neutral-500">Gilt ab {datumDE(ab, true)} bis zum nächsten Wechsel.</p>}
           </div>
         </>
       )}

@@ -209,6 +209,8 @@ export default function FirmenhandyPage() {
 
   const [firmenhandys, setFirmenhandys] = useState<Firmenhandy[]>([]);
   const [mitarbeiter, setMitarbeiter] = useState<EmpOpt[]>([]);
+  // Vertrieb Paket 4: Stand, an dem ein Firmenhandy liegt (Zuordnung in Vertrieb → Stände)
+  const [standNamen, setStandNamen] = useState<Map<number, string>>(new Map());
   // Inhaber, die inzwischen inaktiv sind (Saisonende) - nur zur Anzeige und
   // für den Sync, damit der Kontaktname nicht gelöscht wird.
   const [inaktiveInhaber, setInaktiveInhaber] = useState<EmpOpt[]>([]);
@@ -226,18 +228,21 @@ export default function FirmenhandyPage() {
   const laden = useCallback(async () => {
     setLoading(true);
     const supabase = getSupabaseClient();
-    const [f, m] = await Promise.all([
+    const [f, m, st] = await Promise.all([
       supabase.from("firmenhandy").select("*").order("nummer"),
       supabase
         .from("employees")
         .select("id, personal_nr, name, vorname, funktion")
         .eq("aktiv", true)
         .order("name"),
+      supabase.from("vt_stand").select("id, nummer, name"),
     ]);
     if (f.error || m.error) {
       setFehler(`Laden fehlgeschlagen: ${(f.error ?? m.error)!.message}`);
     }
     const handys = (f.data as Firmenhandy[]) ?? [];
+    // ohne Vertriebsrechte bleibt die Liste leer - dann steht nur "Stand" ohne Namen da
+    setStandNamen(new Map(((st.data as { id: number; nummer: number; name: string }[] | null) ?? []).map((x) => [x.id, x.name])));
     const aktive = (m.data as EmpOpt[]) ?? [];
     setFirmenhandys(handys);
     setMitarbeiter(aktive);
@@ -336,10 +341,12 @@ export default function FirmenhandyPage() {
                   const m = mitarbeiterMap.get(f.employee_id);
                   return m ? `${m.name}, ${m.vorname}` : null;
                 })()
-              : f.inhaber_name,
+              : f.inhaber_name ?? (f.stand_id != null ? `Stand ${standNamen.get(f.stand_id) ?? f.stand_id}` : null),
             funktion: f.employee_id
               ? mitarbeiterMap.get(f.employee_id)?.funktion ?? null
-              : null,
+              : f.stand_id != null
+                ? "Verkaufsstand"
+                : null,
           })),
         }),
       });
@@ -573,7 +580,14 @@ export default function FirmenhandyPage() {
             <tbody>
               {gefiltert.map((f) => (
                 <tr key={f.id} className={f.aktiv ? "" : "opacity-50"}>
-                  <td className="font-medium">{f.nummer}</td>
+                  <td className="font-medium">
+                    {f.nummer}
+                    {f.stand_id != null && (
+                      <div className="text-xs font-normal text-neutral-500" title="Zuordnung unter Vertrieb → Stände">
+                        Stand {standNamen.get(f.stand_id) ?? ""}
+                      </div>
+                    )}
+                  </td>
                   <td className="align-top">
                     <InhaberZelle
                       firmenhandy={f}

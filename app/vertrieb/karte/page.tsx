@@ -17,7 +17,9 @@ import { darf } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { KartenFokus, StandEntwurf, TourLinie } from "@/components/StandKarte";
-import type { VtGrundplan, VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
+import type { VtGrundplan, VtGrundplanWechsel, VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
+import { grundplanAm } from "@/lib/tagesplan";
+import { saisonVon } from "@/lib/tagesplanLaden";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, planungsSaison } from "@/lib/vertrieb";
 import { sucheNormal } from "@/lib/suche";
@@ -85,7 +87,7 @@ export default function VertriebKartePage() {
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
-    const [st, t, ts, z, g] = await Promise.all([
+    const [st, t, ts, z, g0, gw] = await Promise.all([
       sb.from("vt_stand").select("*").order("nummer"),
       sb.from("vt_tour").select("*").order("nummer"),
       sb.from("vt_tour_stand").select("*").order("reihenfolge"),
@@ -93,8 +95,14 @@ export default function VertriebKartePage() {
       ladeAlleMitFehler<VtGrundplan>((von, bis) =>
         sb.from("vt_grundplan").select("*").eq("saison_jahr", saison).order("id").range(von, bis)
       ),
+      ladeAlleMitFehler<VtGrundplanWechsel>((von, bis) =>
+        sb.from("vt_grundplan_wechsel").select("*").eq("saison_jahr", saison).order("id").range(von, bis)
+      ),
     ]);
-    const err = st.error ?? t.error ?? ts.error ?? z.error ?? g.error;
+    // Besetzung, die heute gilt (in der Saison), sonst ab Saisonbeginn
+    const heute = new Date().toLocaleDateString("sv-SE");
+    const g = { data: grundplanAm(g0.data, gw.data, saison, saisonVon(heute) === saison ? heute : null), error: g0.error };
+    const err = st.error ?? t.error ?? ts.error ?? z.error ?? g.error ?? gw.error;
     setFehler(err ? err.message : null);
     setStaende((st.data as VtStand[]) ?? []);
     setTouren((t.data as VtTour[]) ?? []);
