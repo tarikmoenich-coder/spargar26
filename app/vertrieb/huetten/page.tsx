@@ -11,7 +11,8 @@
 // Logistik-Mitarbeiter: eigene Rolle mit Recht vertrieb.huetten.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Camera, Check, ChevronLeft, ChevronRight, Navigation, Tent, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Check, ChevronLeft, ChevronRight, Moon, Navigation, Plus, Sun, Tent, X } from "lucide-react";
+import { uebersetzung, type TKey } from "@/lib/i18n";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
 import { darf } from "@/lib/rollen";
@@ -26,18 +27,33 @@ import { bildVerkleinern } from "@/lib/unterkunft";
 import { hofHolen, kmText, minutenText, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
 
 const BUCKET = "vertrieb-fotos";
-const ART_LABEL: Record<VtHuetteArt, string> = { aufbau: "Aufbau", abbau: "Abbau" };
+const ART_LABEL: Record<VtHuetteArt, string> = {
+  aufbau: "Aufbau",
+  abbau: "Abbau",
+};
 const ART_STIL: Record<VtHuetteArt, string> = {
   aufbau: "bg-emerald-100 text-emerald-800",
   abbau: "bg-amber-100 text-amber-800",
 };
 
+const WT_KEY: TKey[] = ["huetten.mo", "huetten.di", "huetten.mi", "huetten.do", "huetten.fr", "huetten.sa", "huetten.so"];
+// Luftlinie in km (Sortierung "nächster Stand zuerst" in der Einfach-Ansicht)
+function kmZwischen(a: LngLat, b: LngLat): number {
+  const rad = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * rad;
+  const dLng = (b[0] - a[0]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLng / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
 const halbtagText = (h: VtHalbtag) => (h === "NM" ? "Nachmittag" : "Vormittag");
 function heuteIso(): string {
   return new Date().toLocaleDateString("sv-SE");
 }
 function zeitpunktKurz(iso: string): string {
-  return new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" });
+  return new Date(iso).toLocaleDateString("de-DE", {
+    day: "numeric",
+    month: "numeric",
+  });
 }
 
 export default function VertriebHuettenPage() {
@@ -46,6 +62,12 @@ export default function VertriebHuettenPage() {
   // "Vermieter informiert" ist Sache des Vertriebs, nicht der Logistik
   const siehtVermieter = darf(profile, "vertrieb.planung:L");
   const darfVermieter = darf(profile, "vertrieb.planung:S");
+  // Einfach-Ansicht (Nutzer 2026-12-03, Logistik-Mitarbeiter, kein Muttersprachler):
+  // automatisch ohne Vertriebsplanung; Vertrieb kann sie zum Ansehen einschalten.
+  const [einfachAn, setEinfachAn] = useState(false);
+  const einfach = !siehtVermieter || einfachAn;
+  const t = uebersetzung(profile?.sprache);
+  const [ansichtHalbtag, setAnsichtHalbtag] = useState<VtHalbtag>(() => (new Date().getHours() >= 12 ? "NM" : "VM"));
 
   const [saison, setSaison] = useState(planungsSaison());
   const [staende, setStaende] = useState<VtStand[]>([]);
@@ -117,7 +139,16 @@ export default function VertriebHuettenPage() {
 
   const standById = useMemo(() => new Map(staende.map((s) => [s.id, s])), [staende]);
   const saisonVon = useMemo(() => new Map(standSaison.map((x) => [x.stand_id, x])), [standSaison]);
-  const tage = useMemo(() => (montag ? WOCHENTAGE.map((w, i) => ({ ...w, datum: datumPlusTageIso(montag, i) })) : []), [montag]);
+  const tage = useMemo(
+    () =>
+      montag
+        ? WOCHENTAGE.map((w, i) => ({
+            ...w,
+            datum: datumPlusTageIso(montag, i),
+          }))
+        : [],
+    [montag],
+  );
   useEffect(() => {
     if (tage.length && !tage.some((t) => t.datum === zielTag)) {
       const heute = heuteIso();
@@ -152,9 +183,7 @@ export default function VertriebHuettenPage() {
   const offen = useMemo(() => {
     const geplant = new Set(einsaetze.filter((e) => e.art === art).map((e) => e.stand_id));
     const q = sucheNormal(suche);
-    return staende
-      .filter((s) => s.aktiv && !geplant.has(s.id))
-      .filter((s) => !q || sucheNormal(`${s.nummer} ${s.name} ${s.adresse ?? ""}`).includes(q));
+    return staende.filter((s) => s.aktiv && !geplant.has(s.id)).filter((s) => !q || sucheNormal(`${s.nummer} ${s.name} ${s.adresse ?? ""}`).includes(q));
   }, [staende, einsaetze, art, suche]);
 
   // Hinweis: Aufbau erst nach der Eröffnung / Abbau vor dem Schluss
@@ -175,7 +204,7 @@ export default function VertriebHuettenPage() {
       }
       return hof && p.length ? [hof, ...p] : [];
     },
-    [standById, hof]
+    [standById, hof],
   );
   useEffect(() => {
     let aus = false;
@@ -231,11 +260,20 @@ export default function VertriebHuettenPage() {
     setFehler(null);
     const start = Math.max(0, ...(jeTag.get(`${zielTag}|${zielHalbtag}`) ?? []).map((e) => e.reihenfolge));
     const liste = offen.filter((s) => gewaehlt.has(s.id));
-    const neu = liste.map((s, i) => ({ stand_id: s.id, saison_jahr: saison, art, datum: zielTag, halbtag: zielHalbtag, reihenfolge: start + i + 1 }));
+    const neu = liste.map((s, i) => ({
+      stand_id: s.id,
+      saison_jahr: saison,
+      art,
+      datum: zielTag,
+      halbtag: zielHalbtag,
+      reihenfolge: start + i + 1,
+    }));
     const { error } = await getSupabaseClient().from("vt_huette_einsatz").insert(neu);
     setArbeitet(false);
     if (error) return setFehler(error.message);
-    setMeldung(`${neu.length} × ${ART_LABEL[art]} auf ${WOCHENTAGE.find((w) => w.nr === tage.findIndex((t) => t.datum === zielTag) + 1)?.lang ?? ""} ${datumKurz(zielTag)} ${halbtagText(zielHalbtag)} gelegt.`);
+    setMeldung(
+      `${neu.length} × ${ART_LABEL[art]} auf ${WOCHENTAGE.find((w) => w.nr === tage.findIndex((t) => t.datum === zielTag) + 1)?.lang ?? ""} ${datumKurz(zielTag)} ${halbtagText(zielHalbtag)} gelegt.`,
+    );
     setGewaehlt(new Set());
     load();
   }
@@ -267,15 +305,24 @@ export default function VertriebHuettenPage() {
     const neu = [...liste];
     [neu[i], neu[j]] = [neu[j], neu[i]];
     const sb = getSupabaseClient();
-    const ergebnisse = await Promise.all(neu.map((e, k) => (e.reihenfolge === k + 1 ? null : sb.from("vt_huette_einsatz").update({ reihenfolge: k + 1 }).eq("id", e.id))));
+    const ergebnisse = await Promise.all(
+      neu.map((e, k) =>
+        e.reihenfolge === k + 1
+          ? null
+          : sb
+              .from("vt_huette_einsatz")
+              .update({ reihenfolge: k + 1 })
+              .eq("id", e.id),
+      ),
+    );
     const err = ergebnisse.find((r) => r?.error)?.error;
     if (err) setFehler(err.message);
     load();
   }
 
-  async function entfernen(e: VtHuetteEinsatz) {
+  async function entfernen(e: VtHuetteEinsatz, frage?: string) {
     const s = standById.get(e.stand_id);
-    if (!confirm(`${ART_LABEL[e.art]} ${s?.name ?? ""} wieder aus dem Plan nehmen?`)) return;
+    if (!confirm(frage ?? `${ART_LABEL[e.art]} ${s?.name ?? ""} wieder aus dem Plan nehmen?`)) return;
     const { error } = await getSupabaseClient().from("vt_huette_einsatz").delete().eq("id", e.id);
     if (error) setFehler(error.message);
     load();
@@ -305,7 +352,12 @@ export default function VertriebHuettenPage() {
       }
       const { error } = await sb
         .from("vt_huette_einsatz")
-        .update({ erledigt_am: new Date().toISOString(), erledigt_von: profile?.id ?? null, foto_pfad: pfad, geaendert_am: new Date().toISOString() })
+        .update({
+          erledigt_am: new Date().toISOString(),
+          erledigt_von: profile?.id ?? null,
+          foto_pfad: pfad,
+          geaendert_am: new Date().toISOString(),
+        })
         .eq("id", e.id);
       if (error) {
         if (pfad) await sb.storage.from(BUCKET).remove([pfad]);
@@ -320,8 +372,8 @@ export default function VertriebHuettenPage() {
     load();
   }
 
-  async function erledigtZuruecknehmen(e: VtHuetteEinsatz) {
-    if (!confirm("Erledigt zurücknehmen? Das Foto wird gelöscht.")) return;
+  async function erledigtZuruecknehmen(e: VtHuetteEinsatz, frage?: string) {
+    if (!confirm(frage ?? "Erledigt zurücknehmen? Das Foto wird gelöscht.")) return;
     const sb = getSupabaseClient();
     const { error } = await sb.from("vt_huette_einsatz").update({ erledigt_am: null, erledigt_von: null, foto_pfad: null }).eq("id", e.id);
     if (error) return setFehler(error.message);
@@ -330,7 +382,15 @@ export default function VertriebHuettenPage() {
   }
 
   function vermieter(e: VtHuetteEinsatz, an: boolean) {
-    aendern(e, an ? { vermieter_informiert_am: new Date().toISOString(), vermieter_informiert_von: profile?.id ?? null } : { vermieter_informiert_am: null, vermieter_informiert_von: null });
+    aendern(
+      e,
+      an
+        ? {
+            vermieter_informiert_am: new Date().toISOString(),
+            vermieter_informiert_von: profile?.id ?? null,
+          }
+        : { vermieter_informiert_am: null, vermieter_informiert_von: null },
+    );
   }
 
   // --- Zahlen ------------------------------------------------------------------------
@@ -338,14 +398,14 @@ export default function VertriebHuettenPage() {
     const aktiv = staende.filter((s) => s.aktiv).length;
     const z = (a: VtHuetteArt) => {
       const l = einsaetze.filter((e) => e.art === a);
-      return { geplant: l.length, erledigt: l.filter((e) => e.erledigt_am).length };
+      return {
+        geplant: l.length,
+        erledigt: l.filter((e) => e.erledigt_am).length,
+      };
     };
     return { aktiv, aufbau: z("aufbau"), abbau: z("abbau") };
   }, [staende, einsaetze]);
-  const nichtInformiert = useMemo(
-    () => einsaetze.filter((e) => !e.vermieter_informiert_am && !e.erledigt_am).sort((a, b) => a.datum.localeCompare(b.datum)),
-    [einsaetze]
-  );
+  const nichtInformiert = useMemo(() => einsaetze.filter((e) => !e.vermieter_informiert_am && !e.erledigt_am).sort((a, b) => a.datum.localeCompare(b.datum)), [einsaetze]);
 
   // --- Darstellung -------------------------------------------------------------------
   function vermieterFeld(e: VtHuetteEinsatz) {
@@ -374,9 +434,7 @@ export default function VertriebHuettenPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${ART_STIL[e.art]}`}>{ART_LABEL[e.art]}</span>
-              <span className="font-medium">
-                {s ? `${s.nummer} ${s.name}` : `Stand #${e.stand_id}`}
-              </span>
+              <span className="font-medium">{s ? `${s.nummer} ${s.name}` : `Stand #${e.stand_id}`}</span>
             </div>
             {s?.adresse && <div className="text-xs text-neutral-500">{s.adresse}</div>}
             {s && (s.lat == null || s.lng == null) && <div className="text-xs text-amber-700">ohne Position auf der Karte - fehlt in der Route</div>}
@@ -420,7 +478,12 @@ export default function VertriebHuettenPage() {
               <span className="ml-auto flex items-center gap-1">
                 <button
                   className="rounded border border-linie px-1.5 py-1 text-xs"
-                  onClick={() => aendern(e, { halbtag: e.halbtag === "NM" ? "VM" : "NM", reihenfolge: 999 })}
+                  onClick={() =>
+                    aendern(e, {
+                      halbtag: e.halbtag === "NM" ? "VM" : "NM",
+                      reihenfolge: 999,
+                    })
+                  }
                   title={e.halbtag === "NM" ? "auf Vormittag legen" : "auf Nachmittag legen"}
                 >
                   → {e.halbtag === "NM" ? "VM" : "NM"}
@@ -433,7 +496,12 @@ export default function VertriebHuettenPage() {
                 </button>
                 <span className="flex overflow-hidden rounded border border-linie text-xs" title="Tag verschieben">
                   {[-2, -1, 1, 2].map((d) => (
-                    <button key={d} className="border-l border-linie px-2 py-1.5 first:border-l-0 active:bg-emerald-50" onClick={() => tagVerschieben(e, d)} title={`${Math.abs(d)} Tag${Math.abs(d) > 1 ? "e" : ""} ${d < 0 ? "früher" : "später"}`}>
+                    <button
+                      key={d}
+                      className="border-l border-linie px-2 py-1.5 first:border-l-0 active:bg-emerald-50"
+                      onClick={() => tagVerschieben(e, d)}
+                      title={`${Math.abs(d)} Tag${Math.abs(d) > 1 ? "e" : ""} ${d < 0 ? "früher" : "später"}`}
+                    >
                       {d < 0 ? `−${-d}` : `+${d}`}
                     </button>
                   ))}
@@ -450,6 +518,399 @@ export default function VertriebHuettenPage() {
     );
   }
 
+  // ===== Einfach-Ansicht (Logistik) =====================================================
+  // Saison folgt dem angesehenen Tag (keine Saison-Auswahl in der Einfach-Ansicht)
+  useEffect(() => {
+    if (einfach && tagAnsicht && Number(tagAnsicht.slice(0, 4)) !== saison) setSaison(Number(tagAnsicht.slice(0, 4)));
+  }, [einfach, tagAnsicht, saison]);
+
+  const posVon = useCallback(
+    (standId: number): LngLat | null => {
+      const s = standById.get(standId);
+      return s && s.lat != null && s.lng != null ? [s.lng, s.lat] : null;
+    },
+    [standById],
+  );
+  const einfachListe = useMemo(() => (tagAnsicht ? (jeTag.get(`${tagAnsicht}|${ansichtHalbtag}`) ?? []) : []), [jeTag, tagAnsicht, ansichtHalbtag]);
+  // Noch nicht eingeplante Stände, nächster zuerst (ab letztem Stand des Halbtags bzw. Hof)
+  const einfachOffen = useMemo(() => {
+    const letzter =
+      [...einfachListe]
+        .reverse()
+        .map((e) => posVon(e.stand_id))
+        .find((x) => x) ?? hof;
+    return offen
+      .map((s) => {
+        const p = posVon(s.id);
+        return { s, km: p && letzter ? kmZwischen(letzter, p) : null };
+      })
+      .sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9) || a.s.nummer - b.s.nummer);
+  }, [offen, einfachListe, posVon, hof]);
+
+  // Einplanen mit einem Tipp; danach offene Stände des Halbtags als kürzesten
+  // Weg (nächster Nachbar ab letztem erledigten Stand bzw. Hof) ordnen.
+  async function einfachEinplanen(standId: number) {
+    if (!tagAnsicht || arbeitet) return;
+    setArbeitet(true);
+    setFehler(null);
+    const sb = getSupabaseClient();
+    const { data, error } = await sb
+      .from("vt_huette_einsatz")
+      .insert({
+        stand_id: standId,
+        saison_jahr: Number(tagAnsicht.slice(0, 4)),
+        art,
+        datum: tagAnsicht,
+        halbtag: ansichtHalbtag,
+        reihenfolge: 999,
+      })
+      .select("*")
+      .single();
+    if (error) {
+      setArbeitet(false);
+      return setFehler(error.message);
+    }
+    const alle = [...einfachListe, data as VtHuetteEinsatz];
+    const erledigtL = alle.filter((e) => e.erledigt_am);
+    let rest = alle.filter((e) => !e.erledigt_am);
+    let pos =
+      [...erledigtL]
+        .reverse()
+        .map((e) => posVon(e.stand_id))
+        .find((x) => x) ?? hof;
+    const ordnung: VtHuetteEinsatz[] = [];
+    while (rest.length) {
+      let best = 0;
+      if (pos) {
+        let bestKm = Infinity;
+        rest.forEach((e, i) => {
+          const p = posVon(e.stand_id);
+          const km = p ? kmZwischen(pos!, p) : 1e6;
+          if (km < bestKm) {
+            bestKm = km;
+            best = i;
+          }
+        });
+      }
+      const e = rest[best];
+      ordnung.push(e);
+      pos = posVon(e.stand_id) ?? pos;
+      rest = rest.filter((_, i) => i !== best);
+    }
+    const neu = [...erledigtL, ...ordnung];
+    const ergebnisse = await Promise.all(
+      neu.map((e, k) =>
+        e.reihenfolge === k + 1
+          ? null
+          : sb
+              .from("vt_huette_einsatz")
+              .update({ reihenfolge: k + 1 })
+              .eq("id", e.id),
+      ),
+    );
+    const err = ergebnisse.find((x) => x?.error)?.error;
+    if (err) setFehler(err.message);
+    setArbeitet(false);
+    load();
+  }
+
+  if (einfach) {
+    const naechster = einfachListe.find((e) => !e.erledigt_am) ?? null;
+    const ns = naechster ? standById.get(naechster.stand_id) : undefined;
+    const fertig = einfachListe.length > 0 && !naechster;
+    const nErledigt = einfachListe.filter((e) => e.erledigt_am).length;
+    const artBadge = (a: VtHuetteArt, gross = false) => (
+      <span
+        className={`inline-flex items-center gap-1 rounded-full font-semibold ${gross ? "px-3 py-1 text-base" : "px-2 py-0.5 text-xs"} ${a === "aufbau" ? "bg-emerald-600 text-white" : "bg-orange-500 text-white"}`}
+      >
+        {a === "aufbau" ? <ArrowUp className={gross ? "h-5 w-5" : "h-3.5 w-3.5"} /> : <ArrowDown className={gross ? "h-5 w-5" : "h-3.5 w-3.5"} />}
+        {t(a === "aufbau" ? "huetten.aufbau" : "huetten.abbau")}
+      </span>
+    );
+    const warnung = (e: VtHuetteEinsatz) => {
+      const ss = saisonVon.get(e.stand_id);
+      if (e.art === "aufbau" && ss?.eroeffnung && e.datum > ss.eroeffnung) return t("huetten.eroeffnung", { datum: datumKurz(ss.eroeffnung) });
+      if (e.art === "abbau" && ss?.schluss && e.datum < ss.schluss) return t("huetten.offenbis", { datum: datumKurz(ss.schluss) });
+      return null;
+    };
+    const rundKnopf = "flex h-11 w-11 items-center justify-center rounded-xl border-2 border-linie bg-white text-neutral-700 active:bg-emerald-50 disabled:opacity-25";
+    return (
+      <div className="mx-auto flex max-w-xl flex-col gap-3">
+        {siehtVermieter && (
+          <button className="self-end text-xs text-neutral-500 underline" onClick={() => setEinfachAn(false)}>
+            zurück zur normalen Ansicht
+          </button>
+        )}
+        <div className="flex items-center gap-2">
+          <Tent className="h-7 w-7 text-emerald-700" />
+          <h1 className="text-2xl font-semibold">{t("huetten.titel")}</h1>
+          {montag && (
+            <span className="ml-auto flex items-center gap-1">
+              <button className={rundKnopf} onClick={() => tagWaehlen(datumPlusTageIso(montag, -7))} aria-label="-7">
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button className="px-1 text-sm font-semibold" onClick={() => tagWaehlen(heuteIso())}>
+                {t("huetten.kw", { kw: kalenderwoche(montag) })}
+              </button>
+              <button className={rundKnopf} onClick={() => tagWaehlen(datumPlusTageIso(montag, 7))} aria-label="+7">
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </span>
+          )}
+        </div>
+
+        {/* Tage */}
+        <div className="sticky top-14 z-10 -mx-1 grid grid-cols-7 gap-1 bg-white/95 px-1 py-1 backdrop-blur">
+          {tage.map((tg, i) => {
+            const n = HALBTAGE.reduce((a, h) => a + (jeTag.get(`${tg.datum}|${h.wert}`)?.length ?? 0), 0);
+            const aktiv = tg.datum === tagAnsicht;
+            return (
+              <button
+                key={tg.datum}
+                onClick={() => tagWaehlen(tg.datum)}
+                className={`flex flex-col items-center rounded-xl border-2 py-1.5 text-sm ${aktiv ? "border-emerald-600 bg-emerald-600 text-white" : tg.datum === heuteIso() ? "border-emerald-500 bg-white" : "border-linie bg-white"}`}
+              >
+                <span className="font-bold">{t(WT_KEY[i])}</span>
+                <span className={`text-xs ${aktiv ? "text-emerald-50" : "text-neutral-500"}`}>{datumKurz(tg.datum)}</span>
+                <span className={`mt-0.5 h-5 min-w-5 rounded-full px-1 text-xs font-semibold leading-5 ${n ? (aktiv ? "bg-white text-emerald-800" : "bg-emerald-100 text-emerald-800") : ""}`}>
+                  {n || ""}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className="flex min-h-[60vh] flex-col gap-3"
+          onTouchStart={(ev) =>
+            (wischStart.current = {
+              x: ev.touches[0].clientX,
+              y: ev.touches[0].clientY,
+            })
+          }
+          onTouchEnd={(ev) => {
+            const st = wischStart.current;
+            wischStart.current = null;
+            if (!st || !tagAnsicht) return;
+            const dx = ev.changedTouches[0].clientX - st.x;
+            const dy = ev.changedTouches[0].clientY - st.y;
+            if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) tagWaehlen(datumPlusTageIso(tagAnsicht, dx < 0 ? 1 : -1));
+          }}
+        >
+          {/* Vormittag / Nachmittag */}
+          <div className="grid grid-cols-2 gap-2">
+            {HALBTAGE.map((h) => {
+              const n = tagAnsicht ? (jeTag.get(`${tagAnsicht}|${h.wert}`)?.length ?? 0) : 0;
+              const aktiv = ansichtHalbtag === h.wert;
+              return (
+                <button
+                  key={h.wert}
+                  onClick={() => setAnsichtHalbtag(h.wert)}
+                  className={`flex items-center justify-center gap-2 rounded-xl border-2 py-3 text-base font-semibold ${aktiv ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-linie bg-white text-neutral-600"}`}
+                >
+                  {h.wert === "VM" ? <Sun className="h-6 w-6 text-amber-500" /> : <Moon className="h-6 w-6 text-indigo-500" />}
+                  {t(h.wert === "VM" ? "zeit.vormittag" : "zeit.nachmittag")}
+                  {n > 0 && <span className="rounded-full bg-emerald-600 px-2 text-sm text-white">{n}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {fehler && <p className="rounded-lg bg-beere-50 p-2 text-sm text-beere-700">{fehler}</p>}
+
+          {/* Nächster Stand groß */}
+          {naechster && ns ? (
+            <section className="flex flex-col gap-3 rounded-2xl border-2 border-emerald-600 bg-white p-4 shadow-card">
+              <div className="flex items-center gap-2 text-sm text-neutral-500">
+                {artBadge(naechster.art, true)}
+                <span className="ml-auto text-lg font-bold tabular-nums text-neutral-700">
+                  {nErledigt + 1} / {einfachListe.length}
+                </span>
+              </div>
+              <div>
+                <div className="text-3xl font-bold leading-tight">{ns.name}</div>
+                {ns.adresse && <div className="text-base text-neutral-600">{ns.adresse}</div>}
+                {warnung(naechster) && <div className="mt-1 text-sm font-semibold text-amber-700">⚠ {warnung(naechster)}</div>}
+              </div>
+              {ns.lat != null && ns.lng != null ? (
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${ns.lat},${ns.lng}&travelmode=driving`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center justify-center gap-2 rounded-xl bg-sky-600 py-4 text-lg font-semibold text-white active:bg-sky-700"
+                >
+                  <Navigation className="h-6 w-6" /> {t("huetten.navigation")}
+                </a>
+              ) : (
+                <div className="rounded-xl bg-amber-50 py-3 text-center text-sm font-semibold text-amber-800">⚠ {t("huetten.ohnegps")}</div>
+              )}
+              {darfPflegen && (
+                <div className="flex gap-2">
+                  <button
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 py-4 text-lg font-semibold text-white active:bg-emerald-700 disabled:opacity-50"
+                    disabled={arbeitet}
+                    onClick={() => fotoAufnehmen(naechster)}
+                  >
+                    <Camera className="h-6 w-6" />
+                    {t(naechster.art === "aufbau" ? "huetten.steht" : "huetten.abgebaut")}
+                  </button>
+                  {naechster.art === "abbau" && (
+                    <button
+                      className="flex w-20 items-center justify-center rounded-xl border-2 border-emerald-600 text-emerald-700 active:bg-emerald-50 disabled:opacity-50"
+                      disabled={arbeitet}
+                      onClick={() => erledigt(naechster, null)}
+                      aria-label={t("huetten.abgebaut")}
+                    >
+                      <Check className="h-7 w-7" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          ) : fertig ? (
+            <section className="flex flex-col items-center gap-2 rounded-2xl border-2 border-emerald-600 bg-emerald-50 p-6 text-emerald-800">
+              <Check className="h-14 w-14" />
+              <div className="text-2xl font-bold">{t("huetten.fertig")}</div>
+            </section>
+          ) : (
+            <p className="rounded-2xl border-2 border-dashed border-linie p-6 text-center text-lg text-neutral-400">{loading ? "…" : t("huetten.nichtsgeplant")}</p>
+          )}
+
+          {/* Liste des Halbtags */}
+          {einfachListe.length > 0 && (
+            <ul className="flex flex-col gap-2">
+              {einfachListe.map((e, i) => {
+                const s = standById.get(e.stand_id);
+                return (
+                  <li
+                    key={e.id}
+                    className={`flex flex-col gap-2 rounded-xl border-2 p-2 ${e.erledigt_am ? "border-emerald-200 bg-emerald-50/60" : e.id === naechster?.id ? "border-emerald-600 bg-white" : "border-linie bg-white"}`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 text-center text-lg font-bold text-neutral-400">{i + 1}</span>
+                      {e.art === "aufbau" ? <ArrowUp className="h-6 w-6 shrink-0 text-emerald-600" /> : <ArrowDown className="h-6 w-6 shrink-0 text-orange-500" />}
+                      <span className={`min-w-0 flex-1 text-lg font-semibold ${e.erledigt_am ? "text-neutral-500" : ""}`}>{s?.name ?? `#${e.stand_id}`}</span>
+                      {e.erledigt_am && <Check className="h-7 w-7 shrink-0 text-emerald-600" />}
+                    </div>
+                    {darfPflegen && !e.erledigt_am && (
+                      <div className="flex items-center justify-between gap-1">
+                        <button className={rundKnopf} disabled={i === 0} onClick={() => verschieben(einfachListe, i, -1)} aria-label="↑">
+                          <ArrowUp className="h-5 w-5" />
+                        </button>
+                        <button className={rundKnopf} disabled={i === einfachListe.length - 1} onClick={() => verschieben(einfachListe, i, 1)} aria-label="↓">
+                          <ArrowDown className="h-5 w-5" />
+                        </button>
+                        <button
+                          className={rundKnopf}
+                          onClick={() =>
+                            aendern(e, {
+                              halbtag: e.halbtag === "NM" ? "VM" : "NM",
+                              reihenfolge: 999,
+                            })
+                          }
+                          aria-label="VM/NM"
+                        >
+                          {e.halbtag === "NM" ? <Sun className="h-5 w-5 text-amber-500" /> : <Moon className="h-5 w-5 text-indigo-500" />}
+                        </button>
+                        <button
+                          className={rundKnopf}
+                          onClick={() =>
+                            aendern(e, {
+                              datum: datumPlusTageIso(e.datum, -1),
+                              reihenfolge: 999,
+                            })
+                          }
+                          aria-label="-1"
+                        >
+                          <ChevronLeft className="h-6 w-6" />
+                        </button>
+                        <button
+                          className={rundKnopf}
+                          onClick={() =>
+                            aendern(e, {
+                              datum: datumPlusTageIso(e.datum, 1),
+                              reihenfolge: 999,
+                            })
+                          }
+                          aria-label="+1"
+                        >
+                          <ChevronRight className="h-6 w-6" />
+                        </button>
+                        <button className={`${rundKnopf} text-beere-600`} onClick={() => entfernen(e, `${s?.name ?? ""}: ${t("huetten.entfernen")}`)} aria-label="X">
+                          <X className="h-5 w-5" />
+                        </button>
+                      </div>
+                    )}
+                    {darfPflegen && e.erledigt_am && (
+                      <button className="self-end text-sm text-neutral-500 underline" onClick={() => erledigtZuruecknehmen(e, `${s?.name ?? ""}: ${t("huetten.zuruecknehmen")}?`)}>
+                        {t("huetten.zuruecknehmen")}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {/* Einplanen: ein Tipp je Stand */}
+          {darfPflegen && tagAnsicht && (
+            <section className="flex flex-col gap-2 rounded-2xl border-2 border-linie bg-sand p-3">
+              <div className="flex items-center gap-2">
+                <Plus className="h-6 w-6 text-emerald-700" />
+                <h2 className="text-lg font-semibold">{t("huetten.planen")}</h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {(["aufbau", "abbau"] as VtHuetteArt[]).map((a) => (
+                  <button
+                    key={a}
+                    onClick={() => setArt(a)}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border-2 py-2.5 text-base font-semibold ${
+                      art === a ? (a === "aufbau" ? "border-emerald-600 bg-emerald-600 text-white" : "border-orange-500 bg-orange-500 text-white") : "border-linie bg-white text-neutral-600"
+                    }`}
+                  >
+                    {a === "aufbau" ? <ArrowUp className="h-5 w-5" /> : <ArrowDown className="h-5 w-5" />}
+                    {t(a === "aufbau" ? "huetten.aufbau" : "huetten.abbau")}
+                  </button>
+                ))}
+              </div>
+              <ul className="flex flex-col gap-1.5">
+                {einfachOffen.map(({ s, km }) => (
+                  <li key={s.id}>
+                    <button
+                      className="flex w-full items-center gap-3 rounded-xl border-2 border-linie bg-white p-2 text-left active:bg-emerald-50 disabled:opacity-50"
+                      disabled={arbeitet}
+                      onClick={() => einfachEinplanen(s.id)}
+                    >
+                      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white ${art === "aufbau" ? "bg-emerald-600" : "bg-orange-500"}`}>
+                        <Plus className="h-6 w-6" />
+                      </span>
+                      <span className="min-w-0 flex-1 text-lg font-semibold">{s.name}</span>
+                      <span className="shrink-0 text-sm tabular-nums text-neutral-500">{km !== null ? `${km.toLocaleString("de-DE", { maximumFractionDigits: km < 10 ? 1 : 0 })} km` : "⚠"}</span>
+                    </button>
+                  </li>
+                ))}
+                {einfachOffen.length === 0 && <li className="p-2 text-center text-neutral-500">✓ {t("huetten.alleeingeplant")}</li>}
+              </ul>
+            </section>
+          )}
+        </div>
+
+        <input
+          ref={fotoInput}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(ev) => {
+            const datei = ev.target.files?.[0];
+            const e = fotoFuer.current;
+            if (datei && e) erledigt(e, datei);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <VertriebTabs />
@@ -458,19 +919,24 @@ export default function VertriebHuettenPage() {
         titel={`Hütten ${saison}`}
         beschreibung="Auf- und Abbau der Verkaufshütten: Stände auf Tage legen, Reihenfolge festlegen, vor Ort erledigt melden (Aufbau mit Foto)."
         aktionen={
-          <select
-            value={saison}
-            onChange={(e) => {
-              setMontag(null);
-              setSaison(Number(e.target.value));
-            }}
-          >
-            {[planungsSaison() - 1, planungsSaison(), planungsSaison() + 1].map((j) => (
-              <option key={j} value={j}>
-                Saison {j}
-              </option>
-            ))}
-          </select>
+          <span className="flex flex-wrap items-center gap-2">
+            <button className="btn-secondary" onClick={() => setEinfachAn(true)} title="So sieht es der Logistik-Mitarbeiter">
+              Einfach-Ansicht
+            </button>
+            <select
+              value={saison}
+              onChange={(e) => {
+                setMontag(null);
+                setSaison(Number(e.target.value));
+              }}
+            >
+              {[planungsSaison() - 1, planungsSaison(), planungsSaison() + 1].map((j) => (
+                <option key={j} value={j}>
+                  Saison {j}
+                </option>
+              ))}
+            </select>
+          </span>
         }
       />
       {fehler && <p className="text-sm text-beere-600">{fehler}</p>}
@@ -604,7 +1070,12 @@ export default function VertriebHuettenPage() {
       </div>
       <div
         className="grid gap-3 md:grid-cols-2 xl:grid-cols-4"
-        onTouchStart={(ev) => (wischStart.current = { x: ev.touches[0].clientX, y: ev.touches[0].clientY })}
+        onTouchStart={(ev) =>
+          (wischStart.current = {
+            x: ev.touches[0].clientX,
+            y: ev.touches[0].clientY,
+          })
+        }
         onTouchEnd={(ev) => {
           const st = wischStart.current;
           wischStart.current = null;
@@ -618,7 +1089,10 @@ export default function VertriebHuettenPage() {
           const anzahl = HALBTAGE.reduce((n, h) => n + (jeTag.get(`${t.datum}|${h.wert}`)?.length ?? 0), 0);
           const heute = t.datum === heuteIso();
           return (
-            <section key={t.datum} className={`${t.datum === tagAnsicht ? "flex" : "hidden md:flex"} min-h-[50vh] flex-col gap-2 rounded border p-2 md:min-h-0 ${heute ? "border-emerald-500" : "border-linie"} ${anzahl ? "bg-sand" : "bg-neutral-50"}`}>
+            <section
+              key={t.datum}
+              className={`${t.datum === tagAnsicht ? "flex" : "hidden md:flex"} min-h-[50vh] flex-col gap-2 rounded border p-2 md:min-h-0 ${heute ? "border-emerald-500" : "border-linie"} ${anzahl ? "bg-sand" : "bg-neutral-50"}`}
+            >
               <div className="flex items-baseline gap-2">
                 <h3 className="text-sm font-semibold">
                   {t.lang} {datumKurz(t.datum)}

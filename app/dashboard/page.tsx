@@ -64,7 +64,8 @@ import {
   type SeasonSummaryRow,
   type UnterkunftMangel,
 } from "@/lib/types";
-import { darf, istAdmin, MENUE_RECHTE, darfMenue, bereicheVon, ersteSeite, rollenVon } from "@/lib/rollen";
+import { darf, istAdmin, MENUE_RECHTE, darfMenue, bereicheFuer, bereicheVon, ersteSeite, rollenVon } from "@/lib/rollen";
+import HuettenWocheKachel from "@/components/HuettenWocheKachel";
 
 const CURRENT_YEAR = new Date().getFullYear();
 const tag = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
@@ -267,7 +268,10 @@ export default function DashboardPage() {
       // die Abweichungen schon).
       lohn: darf(profile, "lohn.uebersicht:S") && !controlling,
       unterkunft: darfMenue(profile, "/unterkunft"),
-      vertrieb: darfMenue(profile, "/vertrieb"),
+      // Besetzungs-Kachel nur mit Vertriebsplanung (Logistik/Kontrolleure
+      // dürfen den Grundplan nicht lesen)
+      vertrieb: darfMenue(profile, "/vertrieb") && darf(profile, "vertrieb.planung:L"),
+      huetten: bereicheFuer(profile, "vertrieb.huetten:L").includes("VT"),
       vorschlaege: istAdmin(profile),
       protokoll: darfMenue(profile, "/aenderungsprotokoll"),
       ernte: darf(profile, "ernte.praemien:L"),
@@ -759,6 +763,16 @@ export default function DashboardPage() {
           spalten={g === "G" ? 2 : 1}
         />
       ),
+    });
+
+  // Hütten-Woche (Nutzer 2026-12-03): Logistik + Vertrieb, standardmäßig groß
+  if (sieht.huetten)
+    kacheln.push({
+      id: "huetten",
+      titel: "Hütten",
+      ton: "ruhig",
+      klein: () => <HuettenWocheKachel groesse="K" />,
+      liste: (g) => <HuettenWocheKachel groesse={g} />,
     });
 
   if (sieht.vertrieb)
@@ -1366,7 +1380,8 @@ export default function DashboardPage() {
   }
 
   const TON_RANG = { rot: 0, gelb: 1, ruhig: 2 };
-  const groesseVon = (id: string) => groessen[id] ?? "M";
+  const STANDARD_GROESSE: Record<string, Groesse> = { huetten: "G" };
+  const groesseVon = (id: string) => groessen[id] ?? STANDARD_GROESSE[id] ?? "M";
   const ausgeblendet = kacheln.filter((k) => groesseVon(k.id) === "aus");
   // Anzeige-Reihenfolge. Eigene Reihenfolge: genau so wie gezogen
   // (Nutzer-Vorgabe 2026-11-29: frei entscheiden, rote Kacheln springen
