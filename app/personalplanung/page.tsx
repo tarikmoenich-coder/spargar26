@@ -48,7 +48,7 @@ import PersonalplanungZeitstrahl from "@/components/PersonalplanungZeitstrahl";
 import PersonalTabs from "@/components/PersonalTabs";
 import PageHeader from "@/components/PageHeader";
 import DokumentKameraAufnahme from "@/components/DokumentKameraAufnahme";
-import { CalendarRange, Download, Pencil, Trash2 } from "lucide-react";
+import { CalendarRange, ChevronRight, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 
 import { darf } from "@/lib/rollen";
 import { leistungLaden, type LeistungSaison } from "@/lib/leistung";
@@ -69,6 +69,12 @@ const emptyForm = {
   firma: "",
   notiz: "",
 };
+
+// Gemeinsames Spaltenraster für die Gruppenköpfe und ihre Überschrift, damit
+// die Werte aller Vermittler untereinander stehen (Nutzer 2026-12-03 "wirkt
+// unruhig"). Am Handy einfach umbrechen.
+const GRUPPEN_RASTER =
+  "flex flex-wrap items-center gap-x-4 gap-y-1 md:grid md:grid-cols-[1.25rem_minmax(9rem,14rem)_9rem_8.5rem_6rem_5rem_7rem_1fr] md:gap-x-3";
 
 export default function PersonalplanungPage() {
   const { profile } = useProfile();
@@ -111,6 +117,9 @@ export default function PersonalplanungPage() {
   const [eingeklappt, setEingeklappt] = useState<Set<string>>(new Set());
   // Termine für alle setzen: Gruppen-Schlüssel oder "__alle__".
   const [terminePanel, setTerminePanel] = useState<string | null>(null);
+  // offenes "⋯"-Menü eines Gruppenkopfs (Herkunft-Key)
+  const [gruppenMenue, setGruppenMenue] = useState<string | null>(null);
+  const [bereicheOffen, setBereicheOffen] = useState(false);
   const [terminAnreise, setTerminAnreise] = useState("");
   const [terminLaeuft, setTerminLaeuft] = useState(false);
   // Bearbeiten einzelner Kandidaten (Führerschein, Name, ...).
@@ -1745,22 +1754,18 @@ export default function PersonalplanungPage() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className="btn-secondary text-xs"
-              onClick={() =>
-                setEingeklappt(new Set(gruppen.map((gr) => gr.key)))
-              }
-            >
-              Alle einklappen
-            </button>
-            <button
-              type="button"
-              className="btn-secondary text-xs"
-              onClick={() => setEingeklappt(new Set())}
-            >
-              Alle ausklappen
-            </button>
+            {(() => {
+              const alleZu = gruppen.length > 0 && gruppen.every((gr) => eingeklappt.has(gr.key));
+              return (
+                <button
+                  type="button"
+                  className="btn-secondary text-xs"
+                  onClick={() => setEingeklappt(alleZu ? new Set() : new Set(gruppen.map((gr) => gr.key)))}
+                >
+                  {alleZu ? "Alle ausklappen" : "Alle einklappen"}
+                </button>
+              );
+            })()}
             {canEdit && (
               <button
                 type="button"
@@ -1786,9 +1791,18 @@ export default function PersonalplanungPage() {
           </div>
           {terminePanel === "__alle__" &&
             terminePanelJsx(geplante, `alle ${geplante.length} Kandidaten`)}
-          {/* Farblegende der Einsatzbereiche - Klick filtert die Liste */}
+          {/* Farblegende der Einsatzbereiche - Klick filtert die Liste.
+              Standardmäßig eingeklappt (Seite ruhiger), aktiver Filter bleibt sichtbar. */}
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="mr-1 text-neutral-500">Einsatzbereich:</span>
+            <button
+              type="button"
+              className="mr-1 flex items-center gap-1 text-neutral-600 hover:text-neutral-900"
+              aria-expanded={bereicheOffen}
+              onClick={() => setBereicheOffen(!bereicheOffen)}
+            >
+              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${bereicheOffen ? "rotate-90" : ""}`} />
+              Einsatzbereiche{bereicheOffen || bereichFilter ? ":" : " (Farben & Filter)"}
+            </button>
             {[
               ...einsatzbereiche.map((b) => ({
                 wert: b.wert,
@@ -1801,7 +1815,7 @@ export default function PersonalplanungPage() {
                 n: geplante.filter((k) => !k.einsatzbereich).length,
               },
             ]
-              .filter((x) => x.n > 0 || bereichFilter === x.wert)
+              .filter((x) => (x.n > 0 && bereicheOffen) || bereichFilter === x.wert)
               .map((x) => {
                 const aktiv = bereichFilter === x.wert;
                 return (
@@ -1835,6 +1849,17 @@ export default function PersonalplanungPage() {
               </button>
             )}
           </div>
+          <div className="flex flex-col gap-2">
+          <div className={`${GRUPPEN_RASTER} hidden px-2 text-xs font-medium uppercase tracking-wide text-neutral-500 md:grid`}>
+            <span />
+            <span>Vermittler</span>
+            <span>Anreise</span>
+            <span title="Zugesagt (Namen + Platzhalter, inkl. Anreiseliste) / Soll">Zugesagt / Soll</span>
+            <span>Platzhalter</span>
+            <span>Reserve</span>
+            <span title="Führerschein B: vorhanden / Ziel (pro 5 Personen eine)">Führerschein</span>
+            <span />
+          </div>
           {gruppen.map((g) => {
             const zu = eingeklappt.has(g.key);
             const anreisen = [
@@ -1844,121 +1869,142 @@ export default function PersonalplanungPage() {
                   .filter((d): d is string => !!d)
               ),
             ].sort();
+            const kurz = (d: string) => formatDatumDE(d).slice(0, 6);
             const anreiseText =
               anreisen.length === 0
-                ? "nicht gesetzt"
+                ? null
                 : anreisen.length === 1
-                  ? formatDatumDE(anreisen[0])
-                  : `${formatDatumDE(anreisen[0])} – ${formatDatumDE(anreisen[anreisen.length - 1])} (${anreisen.length} Termine)`;
+                  ? kurz(anreisen[0])
+                  : `${kurz(anreisen[0])}–${kurz(anreisen[anreisen.length - 1])}`;
+            const stat = (() => {
+              if (g.key === "__ohne__") return null;
+              const soll = sollVon(g.key);
+              const zugesagt = saisonKandidaten.filter(
+                (k) => k.herkunft === g.key && istZugesagt(k)
+              );
+              const fsZiel = fuehrerscheinZiel(soll > 0 ? soll : zugesagt.length);
+              return {
+                soll,
+                zu: zugesagt.length,
+                ph: zugesagt.filter((k) => k.platzhalter).length,
+                res: saisonKandidaten.filter((k) => k.herkunft === g.key && k.reserve).length,
+                fs: zugesagt.filter(hatFuehrerscheinB).length,
+                fsZiel,
+              };
+            })();
+            const diff = stat ? stat.zu - stat.soll : 0;
+            const nAusgewaehlt = g.liste.filter((k) => ausgewaehlt.includes(k.id)).length;
+            const strich = <span className="text-neutral-300">–</span>;
             return (
-          <div key={g.key} className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                className="flex items-center gap-2 text-left"
-                aria-expanded={!zu}
-                onClick={() => toggleGruppe(g.key)}
-              >
-                <span className="w-4 text-emerald-700">{zu ? "▸" : "▾"}</span>
-                <h2 className="text-base font-semibold text-emerald-800">
-                  {g.anzeige} ({g.liste.length})
-                </h2>
-              </button>
-              <span className="text-sm text-neutral-600">
-                Geplante Anreise: {anreiseText}
-              </span>
-              {g.key !== "__ohne__" &&
-                (() => {
-                  const soll = sollVon(g.key);
-                  const alle = saisonKandidaten.filter(
-                    (k) => k.herkunft === g.key
-                  );
-                  const zu = alle.filter(istZugesagt);
-                  const ph = zu.filter((k) => k.platzhalter).length;
-                  const res = alle.filter((k) => k.reserve).length;
-                  const fs = zu.filter(hatFuehrerscheinB).length;
-                  const fsZiel = fuehrerscheinZiel(soll > 0 ? soll : zu.length);
-                  const diff = zu.length - soll;
-                  return (
-                    <span className="flex flex-wrap gap-x-3 text-sm">
-                      <span
-                        className={
-                          soll === 0
-                            ? "text-neutral-500"
-                            : diff === 0
-                              ? "text-emerald-700"
-                              : diff < 0
-                                ? "text-amber-700"
-                                : "text-beere-600"
-                        }
-                        title="Zugesagt (Namen + Platzhalter, inkl. schon auf der Anreiseliste) / Soll"
-                      >
-                        {zu.length} / Soll {soll || "—"}
-                        {soll > 0 && diff !== 0 && ` (${diff > 0 ? "+" : ""}${diff})`}
-                      </span>
-                      {ph > 0 && (
-                        <span className="text-neutral-500">
-                          {ph} Platzhalter
-                        </span>
-                      )}
-                      {res > 0 && (
-                        <span className="text-neutral-500">{res} Reserve</span>
-                      )}
-                      {fsZiel > 0 && (
-                        <span
-                          className={
-                            fs >= fsZiel ? "text-emerald-700" : "text-amber-700"
-                          }
-                          title="Führerschein B (oder höher): vorhanden / Ziel (pro 5 Personen eine)"
-                        >
-                          {fs >= fsZiel ? "✓" : "⚠"} Führerschein {fs}/{fsZiel}
-                        </span>
-                      )}
-                    </span>
-                  );
-                })()}
-              {canEdit && (
-                <label className="flex items-center gap-1 text-xs text-neutral-600">
+          <div key={g.key} className={`flex flex-col gap-2 ${zu ? "" : "mb-4"}`}>
+            <div className={`${GRUPPEN_RASTER} rounded-lg border border-linie bg-white px-2 py-1.5 text-sm`}>
+              <span className="flex w-5 justify-center">
+                {canEdit && (
                   <input
                     type="checkbox"
-                    checked={g.liste.every((k) => ausgewaehlt.includes(k.id))}
+                    aria-label={`alle aus ${g.anzeige} auswählen`}
+                    title="alle dieser Gruppe auswählen"
+                    checked={nAusgewaehlt === g.liste.length}
                     ref={(el) => {
-                      if (el) {
-                        const n = g.liste.filter((k) =>
-                          ausgewaehlt.includes(k.id)
-                        ).length;
-                        el.indeterminate = n > 0 && n < g.liste.length;
-                      }
+                      if (el) el.indeterminate = nAusgewaehlt > 0 && nAusgewaehlt < g.liste.length;
                     }}
                     onChange={() => toggleGruppeAuswahl(g.liste)}
                   />
-                  alle auswählen
-                </label>
-              )}
-              {canEdit && (
+                )}
+              </span>
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1.5 text-left"
+                aria-expanded={!zu}
+                onClick={() => toggleGruppe(g.key)}
+              >
+                <ChevronRight className={`h-4 w-4 shrink-0 text-emerald-700 transition-transform ${zu ? "" : "rotate-90"}`} />
+                <h2 className="truncate text-base font-semibold text-emerald-800">{g.anzeige}</h2>
+              </button>
+              <span
+                className="tabular-nums text-neutral-700"
+                title={anreisen.length ? `Geplante Anreise: ${anreisen.map(formatDatumDE).join(", ")}` : "Geplante Anreise noch nicht gesetzt"}
+              >
+                <span className="text-neutral-400 md:hidden">Anreise </span>
+                {anreiseText ?? <span className="text-neutral-400">nicht gesetzt</span>}
+                {anreisen.length > 1 && <span className="ml-1 text-xs text-neutral-400">({anreisen.length})</span>}
+              </span>
+              <span
+                className={`tabular-nums ${!stat ? "text-neutral-500" : stat.soll === 0 || diff === 0 ? "text-neutral-800" : diff < 0 ? "font-medium text-amber-700" : "font-medium text-beere-600"}`}
+                title={stat ? "Zugesagt (Namen + Platzhalter, inkl. schon auf der Anreiseliste) / Soll" : "Personen ohne Herkunft"}
+              >
+                {stat ? (
+                  <>
+                    <span className="font-normal text-neutral-400 md:hidden">Zugesagt </span>
+                    {stat.zu} / {stat.soll || "–"}
+                    {stat.soll > 0 && diff !== 0 && <span className="ml-1 text-xs">({diff > 0 ? "+" : ""}{diff})</span>}
+                  </>
+                ) : (
+                  `${g.liste.length} Personen`
+                )}
+              </span>
+              <span className={`tabular-nums text-neutral-600 ${stat?.ph ? "" : "max-md:hidden"}`} title="davon Platzhalter (noch ohne Namen)">
+                {stat?.ph ? <><span className="text-neutral-400 md:hidden">Platzh. </span>{stat.ph}</> : strich}
+              </span>
+              <span className={`tabular-nums text-neutral-600 ${stat?.res ? "" : "max-md:hidden"}`} title="Reserve (zählt nicht ins Ist)">
+                {stat?.res ? <><span className="text-neutral-400 md:hidden">Reserve </span>{stat.res}</> : strich}
+              </span>
+              <span
+                className={`tabular-nums ${stat && stat.fsZiel > 0 && stat.fs < stat.fsZiel ? "font-medium text-amber-700" : "text-neutral-600"} ${stat && stat.fsZiel > 0 ? "" : "max-md:hidden"}`}
+                title="Führerschein B (oder höher): vorhanden / Ziel (pro 5 Personen eine)"
+              >
+                {stat && stat.fsZiel > 0 ? <><span className="text-neutral-400 md:hidden">FS </span>{stat.fs} / {stat.fsZiel}</> : strich}
+              </span>
+              <span className="relative flex justify-end max-md:ml-auto">
                 <button
                   type="button"
-                  className="btn-secondary text-xs"
-                  onClick={() =>
-                    setTerminePanel(terminePanel === g.key ? null : g.key)
-                  }
+                  className="rounded p-1 text-neutral-500 hover:bg-emerald-50 hover:text-neutral-800"
+                  aria-label={`Aktionen für ${g.anzeige}`}
+                  aria-expanded={gruppenMenue === g.key}
+                  onClick={() => setGruppenMenue(gruppenMenue === g.key ? null : g.key)}
                 >
-                  Anreise für alle setzen
+                  <MoreHorizontal className="h-5 w-5" />
                 </button>
-              )}
-              {g.key !== "__ohne__" && (
-                <button
-                  type="button"
-                  className="btn-secondary inline-flex items-center gap-1 text-xs"
-                  onClick={() => {
-                    if (zusagenExportieren(kandidaten, g.key, saisonJahr) === 0)
-                      window.alert(`Für ${g.anzeige} gibt es noch keine zugesagten Personen mit Namen.`);
-                  }}
-                  title="Excel-Liste der Zugesagten (inkl. schon auf der Anreiseliste, ohne Reserve) zum Verschicken an den Vermittler – ohne Personalnummer, Lohn und Notizen"
-                >
-                  <Download className="h-3.5 w-3.5" /> Zusagen für Vermittler
-                </button>
-              )}
+                {gruppenMenue === g.key && (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setGruppenMenue(null)} />
+                    <div className="absolute right-0 top-full z-40 mt-1 flex w-64 flex-col rounded-lg border border-linie bg-white py-1 text-left shadow-lg">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="flex items-center gap-2 px-3 py-2 text-left hover:bg-emerald-50"
+                          onClick={() => {
+                            setGruppenMenue(null);
+                            setTerminePanel(terminePanel === g.key ? null : g.key);
+                            setEingeklappt((prev) => {
+                              const next = new Set(prev);
+                              next.delete(g.key);
+                              return next;
+                            });
+                          }}
+                        >
+                          <CalendarRange className="h-4 w-4 text-neutral-500" /> Anreise für alle setzen
+                        </button>
+                      )}
+                      {g.key !== "__ohne__" && (
+                        <button
+                          type="button"
+                          className="flex items-center gap-2 px-3 py-2 text-left hover:bg-emerald-50"
+                          title="Excel-Liste der Zugesagten (inkl. schon auf der Anreiseliste, ohne Reserve) zum Verschicken an den Vermittler – ohne Personalnummer, Lohn und Notizen"
+                          onClick={() => {
+                            setGruppenMenue(null);
+                            if (zusagenExportieren(kandidaten, g.key, saisonJahr) === 0)
+                              window.alert(`Für ${g.anzeige} gibt es noch keine zugesagten Personen mit Namen.`);
+                          }}
+                        >
+                          <Download className="h-4 w-4 text-neutral-500" /> Excel für Vermittler
+                        </button>
+                      )}
+                      {!canEdit && g.key === "__ohne__" && <span className="px-3 py-2 text-neutral-400">keine Aktionen</span>}
+                    </div>
+                  </>
+                )}
+              </span>
             </div>
             {terminePanel === g.key &&
               terminePanelJsx(g.liste, `alle ${g.liste.length} in ${g.anzeige}`)}
@@ -2422,6 +2468,7 @@ export default function PersonalplanungPage() {
           </div>
             );
           })}
+          </div>
         </>
       )}
 
