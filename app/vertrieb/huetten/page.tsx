@@ -5,7 +5,9 @@
 // - Wochenansicht Mo–So, Stände per Mehrfachauswahl auf einen Tag legen
 //   (fürs Handy gebaut), Reihenfolge je Tag, Straßenroute ab Hof.
 // - Aufbau erledigt nur MIT Foto ("Hütte steht"), Abbau Foto freiwillig.
-// - "Vermieter informiert" mit Datum und Name (Vertriebsteam).
+// - "Vermieter informiert" mit Datum und Name - nur für den Vertrieb
+//   (Recht Vertriebsplanung), der Logistik-Mitarbeiter sieht es nicht.
+// - Tagesplan je Vormittag / Nachmittag (Nutzer 2026-12-03), Route je Halbtag ab Hof.
 // Logistik-Mitarbeiter: eigene Rolle mit Recht vertrieb.huetten.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,8 +17,8 @@ import { useProfile } from "@/lib/useProfile";
 import { darf } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
-import type { VtHuetteArt, VtHuetteEinsatz, VtStand, VtStandSaison } from "@/lib/types";
-import { planungsSaison, WOCHENTAGE } from "@/lib/vertrieb";
+import type { VtHalbtag, VtHuetteArt, VtHuetteEinsatz, VtStand, VtStandSaison } from "@/lib/types";
+import { HALBTAGE, planungsSaison, WOCHENTAGE } from "@/lib/vertrieb";
 import { datumKurz, kalenderwoche, montagVon } from "@/lib/tagesplan";
 import { datumPlusTageIso } from "@/lib/datum";
 import { sucheNormal } from "@/lib/suche";
@@ -30,6 +32,7 @@ const ART_STIL: Record<VtHuetteArt, string> = {
   abbau: "bg-amber-100 text-amber-800",
 };
 
+const halbtagText = (h: VtHalbtag) => (h === "NM" ? "Nachmittag" : "Vormittag");
 function heuteIso(): string {
   return new Date().toLocaleDateString("sv-SE");
 }
@@ -40,6 +43,9 @@ function zeitpunktKurz(iso: string): string {
 export default function VertriebHuettenPage() {
   const { profile } = useProfile();
   const darfPflegen = darf(profile, "vertrieb.huetten:S", "vertrieb.planung:S");
+  // "Vermieter informiert" ist Sache des Vertriebs, nicht der Logistik
+  const siehtVermieter = darf(profile, "vertrieb.planung:L");
+  const darfVermieter = darf(profile, "vertrieb.planung:S");
 
   const [saison, setSaison] = useState(planungsSaison());
   const [staende, setStaende] = useState<VtStand[]>([]);
@@ -55,6 +61,7 @@ export default function VertriebHuettenPage() {
   const [art, setArt] = useState<VtHuetteArt>("aufbau");
   const [gewaehlt, setGewaehlt] = useState<Set<number>>(new Set());
   const [zielTag, setZielTag] = useState<string>("");
+  const [zielHalbtag, setZielHalbtag] = useState<VtHalbtag>("VM");
   const [suche, setSuche] = useState("");
   const [arbeitet, setArbeitet] = useState(false);
 
@@ -115,9 +122,13 @@ export default function VertriebHuettenPage() {
     }
   }, [tage, zielTag]);
 
+  // Schlüssel "datum|VM" bzw. "datum|NM"
   const jeTag = useMemo(() => {
     const m = new Map<string, VtHuetteEinsatz[]>();
-    for (const e of einsaetze) m.set(e.datum, [...(m.get(e.datum) ?? []), e]);
+    for (const e of einsaetze) {
+      const k = `${e.datum}|${e.halbtag ?? "VM"}`;
+      m.set(k, [...(m.get(k) ?? []), e]);
+    }
     for (const l of m.values()) l.sort((a, b) => a.reihenfolge - b.reihenfolge || a.id - b.id);
     return m;
   }, [einsaetze]);
@@ -153,8 +164,8 @@ export default function VertriebHuettenPage() {
   );
   useEffect(() => {
     let aus = false;
-    for (const t of tage) {
-      const punkte = punkteVon(jeTag.get(t.datum) ?? []);
+    for (const k0 of tage.flatMap((t) => HALBTAGE.map((h) => `${t.datum}|${h.wert}`))) {
+      const punkte = punkteVon(jeTag.get(k0) ?? []);
       if (punkte.length < 2) continue;
       const k = punkte.map((x) => x.join(",")).join(";");
       if (routen.has(k)) continue;
@@ -181,7 +192,7 @@ export default function VertriebHuettenPage() {
   // --- Fotos der angezeigten Woche signieren -------------------------------------------
   useEffect(() => {
     const pfade = tage
-      .flatMap((t) => jeTag.get(t.datum) ?? [])
+      .flatMap((t) => HALBTAGE.flatMap((h) => jeTag.get(`${t.datum}|${h.wert}`) ?? []))
       .map((e) => e.foto_pfad)
       .filter((x): x is string => !!x && !fotoUrls.has(x));
     if (!pfade.length) return;
@@ -203,13 +214,13 @@ export default function VertriebHuettenPage() {
     if (!gewaehlt.size || !zielTag) return;
     setArbeitet(true);
     setFehler(null);
-    const start = Math.max(0, ...(jeTag.get(zielTag) ?? []).map((e) => e.reihenfolge));
+    const start = Math.max(0, ...(jeTag.get(`${zielTag}|${zielHalbtag}`) ?? []).map((e) => e.reihenfolge));
     const liste = offen.filter((s) => gewaehlt.has(s.id));
-    const neu = liste.map((s, i) => ({ stand_id: s.id, saison_jahr: saison, art, datum: zielTag, reihenfolge: start + i + 1 }));
+    const neu = liste.map((s, i) => ({ stand_id: s.id, saison_jahr: saison, art, datum: zielTag, halbtag: zielHalbtag, reihenfolge: start + i + 1 }));
     const { error } = await getSupabaseClient().from("vt_huette_einsatz").insert(neu);
     setArbeitet(false);
     if (error) return setFehler(error.message);
-    setMeldung(`${neu.length} × ${ART_LABEL[art]} auf ${WOCHENTAGE.find((w) => w.nr === tage.findIndex((t) => t.datum === zielTag) + 1)?.lang ?? ""} ${datumKurz(zielTag)} gelegt.`);
+    setMeldung(`${neu.length} × ${ART_LABEL[art]} auf ${WOCHENTAGE.find((w) => w.nr === tage.findIndex((t) => t.datum === zielTag) + 1)?.lang ?? ""} ${datumKurz(zielTag)} ${halbtagText(zielHalbtag)} gelegt.`);
     setGewaehlt(new Set());
     load();
   }
@@ -317,7 +328,7 @@ export default function VertriebHuettenPage() {
   function vermieterFeld(e: VtHuetteEinsatz) {
     return (
       <label className="flex items-center gap-1.5 text-xs text-neutral-700">
-        <input type="checkbox" disabled={!darfPflegen} checked={!!e.vermieter_informiert_am} onChange={(ev) => vermieter(e, ev.target.checked)} />
+        <input type="checkbox" disabled={!darfVermieter} checked={!!e.vermieter_informiert_am} onChange={(ev) => vermieter(e, ev.target.checked)} />
         Vermieter informiert
         {e.vermieter_informiert_am && (
           <span className="text-neutral-500">
@@ -384,6 +395,13 @@ export default function VertriebHuettenPage() {
                 </>
               )}
               <span className="ml-auto flex items-center gap-1">
+                <button
+                  className="rounded border border-linie px-1.5 py-1 text-xs"
+                  onClick={() => aendern(e, { halbtag: e.halbtag === "NM" ? "VM" : "NM", reihenfolge: 999 })}
+                  title={e.halbtag === "NM" ? "auf Vormittag legen" : "auf Nachmittag legen"}
+                >
+                  → {e.halbtag === "NM" ? "VM" : "NM"}
+                </button>
                 <button className="rounded border border-linie p-1.5 disabled:opacity-30" disabled={i === 0} onClick={() => verschieben(liste, i, -1)} title="früher anfahren">
                   <ArrowUp className="h-4 w-4" />
                 </button>
@@ -406,7 +424,7 @@ export default function VertriebHuettenPage() {
             </div>
           )
         )}
-        {vermieterFeld(e)}
+        {siehtVermieter && vermieterFeld(e)}
       </li>
     );
   }
@@ -513,8 +531,15 @@ export default function VertriebHuettenPage() {
                   </option>
                 ))}
               </select>
+              <select value={zielHalbtag} onChange={(e) => setZielHalbtag(e.target.value as VtHalbtag)}>
+                {HALBTAGE.map((h) => (
+                  <option key={h.wert} value={h.wert}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
               <button className="btn" disabled={!gewaehlt.size || arbeitet} onClick={aufTagLegen}>
-                {gewaehlt.size} × {ART_LABEL[art]} auf diesen Tag legen
+                {gewaehlt.size} × {ART_LABEL[art]} einplanen
               </button>
             </div>
           </div>
@@ -540,43 +565,52 @@ export default function VertriebHuettenPage() {
       )}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {tage.map((t) => {
-          const liste = jeTag.get(t.datum) ?? [];
-          const route = routeVon(liste);
-          const link = mapsLink(liste);
+          const anzahl = HALBTAGE.reduce((n, h) => n + (jeTag.get(`${t.datum}|${h.wert}`)?.length ?? 0), 0);
           const heute = t.datum === heuteIso();
           return (
-            <section key={t.datum} className={`flex flex-col gap-2 rounded border p-2 ${heute ? "border-emerald-500" : "border-linie"} ${liste.length ? "bg-sand" : "bg-neutral-50"}`}>
+            <section key={t.datum} className={`flex flex-col gap-2 rounded border p-2 ${heute ? "border-emerald-500" : "border-linie"} ${anzahl ? "bg-sand" : "bg-neutral-50"}`}>
               <div className="flex items-baseline gap-2">
                 <h3 className="text-sm font-semibold">
                   {t.lang} {datumKurz(t.datum)}
                   {heute && <span className="ml-1 text-xs font-normal text-emerald-700">heute</span>}
                 </h3>
-                <span className="ml-auto text-xs text-neutral-500">{liste.length ? `${liste.length} Stände` : "frei"}</span>
+                <span className="ml-auto text-xs text-neutral-500">{anzahl ? `${anzahl} Stände` : "frei"}</span>
               </div>
-              {liste.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-600">
-                  {route ? (
-                    <span>
-                      Hof → letzter Stand: <b>{kmText(route.meter)}</b> · <b>{minutenText(route.sekunden)}</b>
-                    </span>
-                  ) : hof ? (
-                    <span className="text-neutral-400">Route wird berechnet …</span>
-                  ) : null}
-                  {link && (
-                    <a href={link} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-emerald-700 underline">
-                      <Navigation className="h-3.5 w-3.5" /> Navigation
-                    </a>
-                  )}
-                </div>
-              )}
-              <ul className="flex flex-col gap-2">{liste.map((e, i) => eintrag(e, liste, i))}</ul>
+              {anzahl > 0 &&
+                HALBTAGE.map((h) => {
+                  const liste = jeTag.get(`${t.datum}|${h.wert}`) ?? [];
+                  const route = routeVon(liste);
+                  const link = mapsLink(liste);
+                  return (
+                    <div key={h.wert} className="flex flex-col gap-1.5 border-t border-linie pt-1.5 first:border-t-0 first:pt-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-semibold uppercase tracking-wide text-emerald-900">{h.label}</span>
+                        {liste.length === 0 ? (
+                          <span className="text-neutral-400">frei</span>
+                        ) : route ? (
+                          <span className="text-neutral-600">
+                            Hof → letzter Stand: <b>{kmText(route.meter)}</b> · <b>{minutenText(route.sekunden)}</b>
+                          </span>
+                        ) : hof ? (
+                          <span className="text-neutral-400">Route wird berechnet …</span>
+                        ) : null}
+                        {link && (
+                          <a href={link} target="_blank" rel="noreferrer" className="ml-auto flex items-center gap-1 text-emerald-700 underline">
+                            <Navigation className="h-3.5 w-3.5" /> Navigation
+                          </a>
+                        )}
+                      </div>
+                      {liste.length > 0 && <ul className="flex flex-col gap-2">{liste.map((e, i) => eintrag(e, liste, i))}</ul>}
+                    </div>
+                  );
+                })}
             </section>
           );
         })}
       </div>
 
       {/* Vermieter */}
-      {nichtInformiert.length > 0 && (
+      {siehtVermieter && nichtInformiert.length > 0 && (
         <section className="rounded border border-linie bg-white p-3">
           <h3 className="mb-2 text-sm font-semibold text-emerald-900">Vermieter noch zu informieren ({nichtInformiert.length})</h3>
           <ul className="flex flex-col gap-1 text-sm">
@@ -585,7 +619,7 @@ export default function VertriebHuettenPage() {
               return (
                 <li key={e.id} className="flex flex-wrap items-center gap-2">
                   <span className="w-24 shrink-0 tabular-nums text-neutral-600">
-                    {WOCHENTAGE[(new Date(`${e.datum}T12:00:00Z`).getUTCDay() + 6) % 7].kurz} {datumKurz(e.datum)}
+                    {WOCHENTAGE[(new Date(`${e.datum}T12:00:00Z`).getUTCDay() + 6) % 7].kurz} {datumKurz(e.datum)} {e.halbtag === "NM" ? "NM" : "VM"}
                   </span>
                   <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${ART_STIL[e.art]}`}>{ART_LABEL[e.art]}</span>
                   <span className="min-w-[9rem] flex-1">{s ? `${s.nummer} ${s.name}` : `#${e.stand_id}`}</span>

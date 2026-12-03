@@ -2764,6 +2764,8 @@ export interface VtHuetteEinsatz {
   saison_jahr: number;
   art: VtHuetteArt;
   datum: string;
+  // Migration 2026-12-03e: Vormittag / Nachmittag
+  halbtag: VtHalbtag;
   reihenfolge: number;
   erledigt_am: string | null;
   erledigt_von: string | null;
