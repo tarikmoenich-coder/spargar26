@@ -1,0 +1,12 @@
+[Unit]
+Description=Radar-Puffer (DWD-Regenradarbilder -> Supabase-Speicher wetter-radar)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tarik
+EnvironmentFile=/etc/wetter-poller.env
+WorkingDirectory=/home/tarik/projekte/spargar26/tools/wetter-poller
+ExecStart=/usr/bin/node radar.mjs
+TimeoutStartSec=280
