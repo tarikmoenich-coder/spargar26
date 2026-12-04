@@ -13,7 +13,9 @@ import PageHeader from "@/components/PageHeader";
 import WetterLive from "@/components/WetterLive";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
-import { darf } from "@/lib/rollen";
+import { bereicheFuer, darf } from "@/lib/rollen";
+import { useBereiche } from "@/lib/useBereiche";
+import StandWetter from "@/components/StandWetter";
 import { formatDatumDE } from "@/lib/format";
 import { heuteLokalIso } from "@/lib/datum";
 import {
@@ -43,7 +45,70 @@ const tagKurz = (d: string) => `${WT[new Date(`${d}T12:00:00Z`).getUTCDay()]} ${
 const zahl = (v: number | null | undefined, stellen = 1) =>
   v === null || v === undefined ? "–" : Number(v).toLocaleString("de-DE", { maximumFractionDigits: stellen });
 
+// Menüpunkt Wetter (Nutzer 2026-12-04): Bereich Landwirtschaft = Felder
+// (bisherige Seite), Bereich Vertrieb = Stände, beide Bereiche = Umschalter.
+// Maßgeblich ist die oben gewählte Bereichs-Ansicht.
+type Sicht = "felder" | "staende";
+const SICHT_KEY = "wetter-sicht";
+
 export default function WetterPage() {
+  const { profile } = useProfile();
+  const bereiche = useBereiche(profile);
+  const sichtbar = bereiche.ansicht ? [bereiche.ansicht] : bereiche.erlaubt;
+  // Ohne Bereichs-Zuordnung zählt wie bisher nur das Wetter-Recht
+  const felder = darf(profile, "wetter:L") && (sichtbar.length === 0 || sichtbar.includes("LW"));
+  const staende = sichtbar.includes("VT") && (darf(profile, "wetter:L") || bereicheFuer(profile, "vertrieb.planung:L").includes("VT"));
+  const [wahl, setWahl] = useState<Sicht>("felder");
+  useEffect(() => {
+    if (localStorage.getItem(SICHT_KEY) === "staende") setWahl("staende");
+  }, []);
+  const waehlen = (s: Sicht) => {
+    setWahl(s);
+    localStorage.setItem(SICHT_KEY, s);
+  };
+  const sicht: Sicht = felder && staende ? wahl : staende ? "staende" : "felder";
+
+  if (!profile) return null;
+  if (!felder && !staende) return <p className="text-sm text-neutral-600">Keine Berechtigung für das Wetter in diesem Bereich.</p>;
+
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        icon={CloudSun}
+        titel={sicht === "felder" ? "Wetter & Frost" : "Wetter an den Ständen"}
+        beschreibung={
+          sicht === "felder"
+            ? "Vorhersage je Feld für 48 Stunden im Stundenraster und 10 Tage im Überblick. Frostwarnung nur für Erdbeeren in Blüte und Grünspargel in der Ernte."
+            : "Vorhersage des Deutschen Wetterdienstes am nächsten Vorhersagepunkt jedes Stands – nur für die Stunden, in denen der Stand geöffnet hat. Hervorgehoben sind Regen, Gewitter, starke Böen, Hitze und Kälte."
+        }
+      />
+      {felder && staende && (
+        <div className="inline-flex self-start rounded-lg border border-linie bg-white p-0.5 text-sm" role="tablist">
+          {(
+            [
+              ["felder", "Landwirtschaft"],
+              ["staende", "Stände"],
+            ] as const
+          ).map(([k, text]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={sicht === k}
+              onClick={() => waehlen(k)}
+              className={`rounded-md px-3 py-1 ${sicht === k ? "bg-emerald-600 text-white" : "text-neutral-700 hover:bg-neutral-50"}`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+      {sicht === "felder" ? <FelderWetter /> : <StandWetter />}
+    </div>
+  );
+}
+
+function FelderWetter() {
   const { profile } = useProfile();
   const darfLesen = darf(profile, "wetter:L");
   const darfPflegen = darf(profile, "wetter:S");
@@ -123,11 +188,6 @@ export default function WetterPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader
-        icon={CloudSun}
-        titel="Wetter & Frost"
-        beschreibung="Vorhersage je Feld für 48 Stunden im Stundenraster und 10 Tage im Überblick. Frostwarnung nur für Erdbeeren in Blüte und Grünspargel in der Ernte."
-      />
       {fehler && <p className="text-sm text-beere-700">{fehler}</p>}
       {meldung && <p className="text-sm text-emerald-700">{meldung}</p>}
 

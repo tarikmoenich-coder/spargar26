@@ -230,6 +230,10 @@ export function darfMenue(profile: ProfilLike, href: string): boolean {
     case "/vertrieb":
       // Vertriebsplanung gibt es nur im Bereich Vertrieb
       return bereicheFuer(profile, "vertrieb.planung:L", "vertrieb.huetten:L", "vertrieb.kontrolle:L").includes("VT");
+    case "/wetter":
+      // Felder-Wetter mit Wetter-Recht; Stände-Wetter mit Vertriebsplanung
+      // im Bereich Vertrieb (Nutzer 2026-12-04)
+      return darf(profile, "wetter:L") || bereicheFuer(profile, "vertrieb.planung:L").includes("VT");
     case "/einstellungen":
       return istAdmin(profile) || darf(profile, "einstellungen.grund:S", "erfassung.gruppen:S");
   }

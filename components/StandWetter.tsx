@@ -1,6 +1,6 @@
 "use client";
 
-// Vertrieb → Wetter (Nutzer 2026-12-04): verkaufsrelevantes Wetter je Stand
+// Wetter → Stände (Nutzer 2026-12-04): verkaufsrelevantes Wetter je Stand
 // für die nächsten 7 Tage - nur während der Öffnungszeiten. Vorhersage: DWD
 // MOSMIX am nächsten Vorhersagepunkt des Stands (wetter-poller, Tabelle
 // wetter_stand, Funktion vt_stand_wetter). Rechenlogik: lib/standWetter.ts.
@@ -8,11 +8,8 @@
 
 import Link from "next/link";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { CloudSun } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ladeAlleSeiten } from "@/lib/ladeAlle";
-import PageHeader from "@/components/PageHeader";
-import VertriebTabs from "@/components/VertriebTabs";
 import { WetterArtSymbol, WetterSymbol } from "@/components/WetterWoche";
 import { planungsSaison } from "@/lib/vertrieb";
 import { datumKurz } from "@/lib/tagesplan";
@@ -31,7 +28,7 @@ function plusTage(datum: string, n: number): string {
 }
 const zahl = (v: number, st = 1) => v.toLocaleString("de-DE", { maximumFractionDigits: st });
 
-export default function VertriebWetterPage() {
+export default function StandWetter() {
   const heute = ortsDatum(new Date().toISOString());
   const daten = useMemo(() => Array.from({ length: TAGE }, (_, i) => plusTage(heute, i)), [heute]);
 
@@ -113,12 +110,6 @@ export default function VertriebWetterPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <VertriebTabs />
-      <PageHeader
-        icon={CloudSun}
-        titel="Wetter an den Ständen"
-        beschreibung="Vorhersage des Deutschen Wetterdienstes am nächsten Vorhersagepunkt jedes Stands – nur für die Stunden, in denen der Stand geöffnet hat. Hervorgehoben sind Regen, Gewitter, starke Böen, Hitze und Kälte."
-      />
 
       {laedt ? (
         <p className="text-sm text-neutral-500">Lädt…</p>

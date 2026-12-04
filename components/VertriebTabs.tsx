@@ -16,7 +16,6 @@ const tabs = [
   { href: "/vertrieb/grundplan", label: "Grundplan" },
   { href: "/vertrieb/woche", label: "Woche" },
   { href: "/vertrieb/druck/tag", label: "Tagesplan" },
-  { href: "/vertrieb/wetter", label: "Wetter" },
   { href: "/vertrieb/google", label: "Google" },
   { href: "/vertrieb/huetten", label: "Hütten", recht: "vertrieb.huetten:L" },
   { href: "/vertrieb/kontrollen", label: "Kontrollen", recht: "vertrieb.kontrolle:L" },
