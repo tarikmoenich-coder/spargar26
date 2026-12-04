@@ -211,7 +211,7 @@ const katalog = await stationsKatalog();
 // Punkte, für die eine Vorhersage gebraucht wird
 const punkte = []; // { feld_id|null, lat, lng }
 if (trocken && TEST_LAT) {
-  punkte.push({ feld_id: null, lat: Number(TEST_LAT), lng: Number(TEST_LNG) });
+  punkte.push({ feld_id: null, stand_id: null, lat: Number(TEST_LAT), lng: Number(TEST_LNG) });
 } else {
   const { data, error } = await supa
     .from("feld_geojson")
@@ -222,13 +222,26 @@ if (trocken && TEST_LAT) {
   for (const f of data ?? []) {
     try {
       const p = feldPunkt(f.geometrie_geojson);
-      if (p) punkte.push({ feld_id: f.id, ...p });
+      if (p) punkte.push({ feld_id: f.id, stand_id: null, ...p });
     } catch (e) {
       console.warn(`Feld ${f.id}: Geometrie nicht lesbar (${e.message})`);
     }
   }
   if (punkte.length === 0 && STANDORT_LAT && STANDORT_LNG) {
-    punkte.push({ feld_id: null, lat: Number(STANDORT_LAT), lng: Number(STANDORT_LNG) });
+    punkte.push({ feld_id: null, stand_id: null, lat: Number(STANDORT_LAT), lng: Number(STANDORT_LNG) });
+  }
+  // Verkaufsstände mit Koordinaten (Wetter je Stand, Migration 2026-12-04d)
+  const { data: st, error: stErr } = await supa
+    .from("vt_stand")
+    .select("id, lat, lng")
+    .eq("aktiv", true)
+    .not("lat", "is", null)
+    .not("lng", "is", null);
+  if (stErr) console.warn(`Stände laden: ${stErr.message}`);
+  for (const s of st ?? []) {
+    const lat = Number(s.lat);
+    const lng = Number(s.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) punkte.push({ feld_id: null, stand_id: s.id, lat, lng });
   }
 }
 if (punkte.length === 0) {
@@ -267,7 +280,7 @@ for (const p of punkte) {
     }
   }
   if (!gefunden) {
-    console.warn(`Kein Vorhersagepunkt im Umkreis von ${MAX_KM} km für ${p.feld_id ?? "Standort"} (${p.lat}, ${p.lng})`);
+    console.warn(`Kein Vorhersagepunkt im Umkreis von ${MAX_KM} km für ${p.feld_id ? `Feld ${p.feld_id}` : p.stand_id ? `Stand ${p.stand_id}` : "Standort"} (${p.lat}, ${p.lng})`);
     continue;
   }
   zuordnung.push({ ...p, station: gefunden.s, km: Math.round(gefunden.d * 10) / 10 });
@@ -319,10 +332,30 @@ if (!trocken) {
     const ids = feldZeilen.map((f) => f.feld_id);
     await supa.from("wetter_feld").delete().not("feld_id", "in", `(${ids.join(",")})`);
   }
+  // Stände -> Vorhersagepunkt (ohne Migration 2026-12-04d nur Hinweis)
+  const standZeilen = zuordnung
+    .filter((z) => z.stand_id)
+    .map((z) => ({
+      stand_id: z.stand_id,
+      lat: z.lat,
+      lng: z.lng,
+      station_id: z.station.id,
+      entfernung_km: z.km,
+      aktualisiert: new Date().toISOString(),
+    }));
+  {
+    const { error } = standZeilen.length ? await supa.from("wetter_stand").upsert(standZeilen) : { error: null };
+    if (error) console.warn(`wetter_stand: ${error.message} (Migration 2026-12-04d eingespielt?)`);
+    else {
+      const ids = standZeilen.map((z) => z.stand_id);
+      const q = supa.from("wetter_stand").delete();
+      await (ids.length ? q.not("stand_id", "in", `(${ids.join(",")})`) : q.gt("stand_id", 0));
+    }
+  }
   const grenze = new Date(Date.now() - Number(AUFBEWAHRUNG_TAGE) * 86400e3).toISOString();
   await supa.from("wetter_stunde").delete().lt("zeit", grenze);
 }
 
 console.log(
-  `${new Date().toISOString()} ${punkte.length} Punkte, ${genutzt.length} Vorhersagepunkte (${genutzt.join(", ")}), ${neu} neu geladen`
+  `${new Date().toISOString()} ${punkte.length} Punkte (davon ${punkte.filter((p) => p.stand_id).length} Stände), ${genutzt.length} Vorhersagepunkte (${genutzt.join(", ")}), ${neu} neu geladen`
 );
