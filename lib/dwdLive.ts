@@ -327,3 +327,57 @@ export function radarBildUrl(zeit: string, west: number, sued: number, ost: numb
   });
   return `${DWD}/wms?${q}`;
 }
+
+// --- Radar-Puffer (tools/wetter-poller/radar.mjs) ------------------------------
+// Der Hetzner-Server legt alle 5 Minuten die Radarbilder in den öffentlichen
+// Supabase-Speicher "wetter-radar"; die Karte lädt sie von dort sofort statt
+// beim langsamen DWD-Geoserver. Fehlt der Puffer oder ist er veraltet, holt
+// die Karte die Bilder wie bisher direkt beim DWD.
+export type RadarRahmen = { west: number; sued: number; ost: number; nord: number };
+export type RadarPuffer = {
+  referenz: string;
+  rahmen: RadarRahmen;
+  px: number;
+  bilder: { zeit: string; url: string }[];
+};
+
+const PUFFER_BASIS = `${process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""}/storage/v1/object/public/wetter-radar`;
+// älter als das (letzte Messung) -> lieber direkt beim DWD
+const PUFFER_HOECHSTENS_MIN = 25;
+
+export async function radarPufferLaden(ms = 2500): Promise<RadarPuffer | null> {
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL) return null;
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    // Minutenstempel gegen zu lang zwischengespeicherte index.json (CDN/Browser)
+    const r = await fetch(`${PUFFER_BASIS}/index.json?m=${Math.floor(Date.now() / 60e3)}`, { signal: ctl.signal });
+    if (!r.ok) return null;
+    const j = (await r.json()) as {
+      version?: number;
+      referenz?: string;
+      rahmen?: RadarRahmen;
+      px?: number;
+      bilder?: { zeit: string; pfad: string | null }[];
+    };
+    if (j.version !== 1 || !j.referenz || !j.rahmen || !Array.isArray(j.bilder) || j.bilder.length !== 11) return null;
+    if (Date.now() - new Date(j.referenz).getTime() > PUFFER_HOECHSTENS_MIN * 60e3) return null;
+    const { west, sued, ost, nord } = j.rahmen;
+    if (![west, sued, ost, nord].every((x) => typeof x === "number" && Number.isFinite(x))) return null;
+    const px = j.px ?? 640;
+    return {
+      referenz: j.referenz,
+      rahmen: j.rahmen,
+      px,
+      bilder: j.bilder.map((b) => ({
+        zeit: b.zeit,
+        // nur Pfade aus dem eigenen Puffer (r/<referenz>/<n>.png) - sonst DWD
+        url: b.pfad && /^r\/\d{8}T\d{6}Z\/\d{1,2}\.png$/.test(b.pfad) ? `${PUFFER_BASIS}/${b.pfad}` : radarBildUrl(b.zeit, west, sued, ost, nord, px),
+      })),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}

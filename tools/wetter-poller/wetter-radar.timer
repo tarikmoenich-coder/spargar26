@@ -1,0 +1,10 @@
+[Unit]
+Description=Radar-Puffer alle 5 Minuten (DWD-Radar kommt alle 5 Minuten neu)
+
+[Timer]
+OnBootSec=1min
+OnCalendar=*-*-* *:02/5:00
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -35,3 +35,39 @@ journalctl -u wetter-poller -n 20
 
 Trockenlauf ohne Supabase:
 `DRY_RUN=1 TEST_LAT=50.04 TEST_LNG=8.97 node index.mjs`
+
+## Radar-Puffer (`radar.mjs`, alle 5 Minuten)
+
+Holt die 11 Regenradarbilder der App-Karte (-30 bis +120 min, 15-Minuten-
+Schritte) für den Kartenausschnitt der Felder und legt sie in den
+**öffentlichen** Supabase-Speicher `wetter-radar` (legt ihn beim ersten Lauf
+selbst an). Die App lädt die Radarkarte dann sofort von dort statt beim
+DWD-Geoserver (5–35 s je Bild). Ist der Puffer älter als 25 min oder fehlt ein
+Bild, holt die App es wie bisher direkt beim DWD.
+
+- Nutzt dieselbe Env-Datei `/etc/wetter-poller.env` (kein neuer Schlüssel).
+- Im Speicher liegen nur DWD-Bilder und der Kartenausschnitt, sonst nichts.
+- Hebt Bilder 1 h auf (~1 MB), danach räumt das Skript selbst auf.
+
+```bash
+cd /home/tarik/projekte/spargar26 && git pull
+cd tools/wetter-poller
+
+# 1. einmal von Hand testen
+set -a; source /etc/wetter-poller.env; set +a
+node radar.mjs
+#  -> "Bucket wetter-radar angelegt."  (nur beim ersten Mal)
+#  -> "Radar 2026-12-04T14:55:00Z: 11/11 Bilder in 14 s"
+
+# 2. Timer einschalten
+sudo cp wetter-radar.service wetter-radar.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now wetter-radar.timer
+systemctl list-timers wetter-radar.timer
+journalctl -u wetter-radar -n 20
+```
+
+Trockenlauf ohne Supabase: `DRY_RUN=1 TEST_LAT=49.75 TEST_LNG=8.5 node radar.mjs`
+
+Abschalten: `sudo systemctl disable --now wetter-radar.timer` – die App fällt
+nach 25 min von selbst auf den direkten DWD-Abruf zurück.

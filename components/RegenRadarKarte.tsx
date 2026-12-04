@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Pause, Play } from "lucide-react";
-import { RADAR_LEGENDE, radarBildUrl, type PunktFeld } from "@/lib/dwdLive";
+import { RADAR_LEGENDE, radarBildUrl, radarPufferLaden, type PunktFeld, type RadarPuffer } from "@/lib/dwdLive";
 
 const RAND_LAT = 0.5;
 const RAND_LNG = 0.75;
@@ -24,6 +24,16 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
   const [geladen, setGeladen] = useState<boolean[]>([]);
   const [bild, setBild] = useState(0);
   const [laeuft, setLaeuft] = useState(false);
+  // Radar-Puffer vom Hetzner-Server: undefined = wird noch gefragt (kurz),
+  // null = keiner/veraltet -> Bilder direkt beim DWD
+  const [puffer, setPuffer] = useState<RadarPuffer | null | undefined>(undefined);
+  useEffect(() => {
+    let aktiv = true;
+    radarPufferLaden().then((p) => aktiv && setPuffer(p));
+    return () => {
+      aktiv = false;
+    };
+  }, []);
 
   // Nur neu aufbauen, wenn sich die Felder wirklich ändern (nicht bei jedem
   // Neuladen der Startseite mit neuem, aber gleichem Array).
@@ -48,11 +58,12 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
   // Zeitschritte (15 min, Nutzer-Vorgabe 2026-11-29 - weniger Bilder, der DWD
   // braucht ~10 s je Bild): letzte Messung (oder jetzt abgerundet) -30 ... +120 min
   const zeiten = useMemo(() => {
+    if (puffer) return puffer.bilder.map((b) => b.zeit);
     const basis = referenz
       ? new Date(referenz).getTime()
       : Math.floor((Date.now() - 5 * 60e3) / 300e3) * 300e3;
     return Array.from({ length: 11 }, (_, i) => new Date(basis + (i - 2) * 900e3).toISOString().replace(".000Z", "Z"));
-  }, [referenz]);
+  }, [referenz, puffer]);
   const jetztIndex = 2;
 
   useEffect(() => {
@@ -60,7 +71,7 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
   }, [zeiten]);
 
   useEffect(() => {
-    if (!container.current || !rahmen) return;
+    if (!container.current || !rahmen || puffer === undefined) return;
     const map = new maplibregl.Map({
       container: container.current,
       style: {
@@ -89,10 +100,12 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
     mapRef.current = map;
     if (!kompakt) map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     map.on("load", () => {
-      const w = rahmen.west - RAND_LNG;
-      const s = rahmen.sued - RAND_LAT;
-      const o = rahmen.ost + RAND_LNG;
-      const n = rahmen.nord + RAND_LAT;
+      // Bildausschnitt: der des Puffers (vom Server aus denselben Feldern
+      // berechnet), sonst wie bisher aus den Feldpunkten
+      const w = puffer ? puffer.rahmen.west : rahmen.west - RAND_LNG;
+      const s = puffer ? puffer.rahmen.sued : rahmen.sued - RAND_LAT;
+      const o = puffer ? puffer.rahmen.ost : rahmen.ost + RAND_LNG;
+      const n = puffer ? puffer.rahmen.nord : rahmen.nord + RAND_LAT;
       // Reihenfolge des Ladens: ab "jetzt" in die Zukunft, die Vergangenheit
       // zuletzt - der DWD braucht ~10 s je Bild, der Browser holt 6 parallel.
       const ladeFolge = [...zeiten.keys()].sort((a, b) => (a < jetztIndex ? a + 100 : a) - (b < jetztIndex ? b + 100 : b));
@@ -100,7 +113,7 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
         const z = zeiten[i];
         map.addSource(`radar${i}`, {
           type: "image",
-          url: radarBildUrl(z, w, s, o, n, 640),
+          url: puffer ? puffer.bilder[i].url : radarBildUrl(z, w, s, o, n, 640),
           coordinates: [
             [w, n],
             [o, n],
@@ -180,7 +193,7 @@ export default function RegenRadarKarte({ felder, referenz, kompakt = false }: {
       setBereit(false);
       setGeladen([]);
     };
-  }, [rahmen, punkte, zeiten, kompakt]);
+  }, [rahmen, punkte, zeiten, kompakt, puffer]);
 
   // sichtbares Bild umschalten - nur auf einer Karte, deren "load" durch ist.
   // (Nicht map.isStyleLoaded(): das ist auch false, solange irgendein Bild
