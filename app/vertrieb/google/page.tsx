@@ -10,7 +10,7 @@
 // Ohne Verbindung bleibt der Weg von Hand (übertragen + markieren).
 // Rechenlogik: lib/googleAbgleich.ts, Server: lib/googleServer.ts + app/api/google/*.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Clock, Copy, Link2, RefreshCw, Send, Store, Unlink } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
@@ -148,6 +148,16 @@ export default function VertriebGooglePage() {
     load();
   }, [load]);
 
+  // Verbunden: Stand bei Google gleich beim Öffnen lesen (Nutzer 2026-12-04,
+  // 2-3 Anfragen bei Google - Kontingent 300 je Minute).
+  const autoGeladen = useRef(false);
+  useEffect(() => {
+    if (!zugang || autoGeladen.current) return;
+    autoGeladen.current = true;
+    googleLaden(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zugang]);
+
   // Rückkehr von der Google-Anmeldung: verschlüsselter Zugang im #-Teil
   useEffect(() => {
     const h = new URLSearchParams(window.location.hash.slice(1));
@@ -277,13 +287,13 @@ export default function VertriebGooglePage() {
       setFehler((e as Error).message);
     }
   }
-  async function googleLaden() {
+  async function googleLaden(still = false) {
     setGLaedt(true);
     setFehler(null);
     try {
       const r = await api<{ standorte: GStandort[] }>("/api/google/standorte");
       setGStandorte(r.standorte);
-      setMeldung(`${r.standorte.length} Google-Standorte gelesen.`);
+      if (!still) setMeldung(`${r.standorte.length} Google-Standorte gelesen.`);
     } catch (e) {
       setFehler((e as Error).message);
     }
@@ -358,7 +368,7 @@ export default function VertriebGooglePage() {
               {zugang.konto ? ` · ${zugang.konto}` : ""} · seit {zeitpunktDE(zugang.verbunden_am)}
               {gStandorte && <span className="text-neutral-500"> · {gStandorte.length} Google-Standorte gelesen</span>}
             </span>
-            <button className="btn-secondary" disabled={gLaedt} onClick={googleLaden}>
+            <button className="btn-secondary" disabled={gLaedt} onClick={() => googleLaden()}>
               <RefreshCw className={`h-4 w-4 ${gLaedt ? "animate-spin" : ""}`} /> {gStandorte ? "Neu laden" : "Stand bei Google laden"}
             </button>
             {admin && (

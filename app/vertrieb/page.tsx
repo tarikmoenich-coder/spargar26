@@ -18,7 +18,8 @@ import { darf, vertriebStartseite } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
-import type { VtHalbtag, VtHuetteEinsatz, VtStand, VtStandSaison, VtStandZeit, VtTour, VtTourStand } from "@/lib/types";
+import type { VtFeiertag, VtHalbtag, VtHuetteEinsatz, VtStand, VtStandSaison, VtStandZeit, VtTagAenderung, VtTour, VtTourStand } from "@/lib/types";
+import { googleAktualitaet, googleSollBerechnen, type GoogleAktualitaet, type GoogleIst } from "@/lib/googleAbgleich";
 import { datumKurz } from "@/lib/tagesplan";
 import {
   HALBTAGE,
@@ -169,6 +170,13 @@ export default function VertriebStaendePage() {
   const [abSync, setAbSync] = useState<string | null>(null);
   // Paket 6: Hütten Auf-/Abbau der Planungs-Saison
   const [huetten, setHuetten] = useState<VtHuetteEinsatz[]>([]);
+  // Aktualität bei Google (Nutzer 2026-12-04): zuletzt gelesener Google-Stand
+  // gegen die aktuellen Zeiten. null = Tabelle fehlt / kein Recht -> Spalte aus.
+  const [gIst, setGIst] = useState<GoogleIst[] | null>(null);
+  const [gSaison, setGSaison] = useState<VtStandSaison[]>([]);
+  const [gFeiertage, setGFeiertage] = useState<VtFeiertag[]>([]);
+  const [gAenderungen, setGAenderungen] = useState<VtTagAenderung[]>([]);
+  const [gAuto, setGAuto] = useState(false);
   const router = useRouter();
   // Nur Hütten-Recht (Logistik): direkt zur Hütten-Seite
   useEffect(() => {
@@ -203,6 +211,48 @@ export default function VertriebStaendePage() {
     load();
   }, [load]);
 
+  const heute = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Berlin" });
+  const ladeGoogle = useCallback(async () => {
+    const sb = getSupabaseClient();
+    const jahr = Number(heute.slice(0, 4));
+    const [gi, ss, f, a, au] = await Promise.all([
+      sb.from("vt_google_ist").select("*"),
+      sb.from("vt_stand_saison").select("*").in("saison_jahr", [jahr, jahr + 1]),
+      sb.from("vt_feiertag").select("*").gte("datum", heute),
+      sb.from("vt_tag_aenderung").select("*").gte("datum", heute).eq("geschlossen", true),
+      sb.from("google_auto").select("aktiv").maybeSingle(),
+    ]);
+    if (gi.error) return setGIst(null);
+    setGIst((gi.data as GoogleIst[]) ?? []);
+    setGSaison((ss.data as VtStandSaison[]) ?? []);
+    setGFeiertage((f.data as VtFeiertag[]) ?? []);
+    setGAenderungen((a.data as VtTagAenderung[]) ?? []);
+    setGAuto(!au.error && !!(au.data as { aktiv?: boolean } | null)?.aktiv);
+  }, [heute]);
+  // nach jedem Neuladen der Stände (z. B. nach dem Speichern) mit auffrischen
+  useEffect(() => {
+    ladeGoogle();
+  }, [ladeGoogle, staende]);
+
+  const googleJeStand = useMemo(() => {
+    const m = new Map<number, GoogleAktualitaet & { ohneZeiten: boolean }>();
+    if (!gIst) return m;
+    const istJe = new Map(gIst.map((x) => [x.stand_id, x]));
+    for (const s of staende) {
+      if (!s.aktiv) continue;
+      const zs = zeiten.filter((z) => z.stand_id === s.id);
+      const { soll } = googleSollBerechnen({
+        heute,
+        zeiten: zs,
+        standSaison: gSaison.filter((x) => x.stand_id === s.id),
+        feiertage: gFeiertage,
+        aenderungen: gAenderungen.filter((x) => x.stand_id === s.id),
+      });
+      m.set(s.id, { ...googleAktualitaet(s.google_id, istJe.get(s.id), soll, heute), ohneZeiten: zs.length === 0 });
+    }
+    return m;
+  }, [gIst, staende, zeiten, gSaison, gFeiertage, gAenderungen, heute]);
+
   const zeitenJeStand = useMemo(() => {
     const m = new Map<number, Map<string, VtStandZeit>>();
     for (const z of zeiten) {
@@ -233,6 +283,43 @@ export default function VertriebStaendePage() {
           sucheNormal(s.adresse ?? "").includes(q))
     );
   }, [staende, suche, nurAktive]);
+
+  function googleZelle(s: VtStand) {
+    const g = googleJeStand.get(s.id);
+    if (!g || g.art === "ohne") {
+      return (
+        <span className="text-neutral-400" title="Keinem Google-Standort zugeordnet (Vertrieb → Google)">
+          —
+        </span>
+      );
+    }
+    if (g.art === "ungeprueft") {
+      return (
+        <Link href="/vertrieb/google" className="text-neutral-400 hover:underline" title="Noch nicht bei Google gelesen - Google-Seite öffnen">
+          nicht geprüft
+        </Link>
+      );
+    }
+    const stand = g.geprueft_am ? new Date(g.geprueft_am) : null;
+    const alt = stand ? Date.now() - stand.getTime() > 36 * 3600e3 : false;
+    const wann = stand ? stand.toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const titel = [`Bei Google geprüft am ${wann} Uhr`, ...g.details].join("\n");
+    return (
+      <Link href="/vertrieb/google" title={titel} className="block leading-tight hover:underline">
+        {g.art === "aktuell" ? (
+          <span className="text-neutral-500">✓ aktuell</span>
+        ) : (
+          <>
+            <span className="badge-warn">weicht ab</span>
+            <span className="mt-0.5 block text-neutral-500">{g.kurz}</span>
+            {gAuto && !g.ohneZeiten && <span className="block text-neutral-400">wird um 5 Uhr übertragen</span>}
+            {g.ohneZeiten && <span className="block text-neutral-400">keine Zeiten eingetragen</span>}
+          </>
+        )}
+        {alt && <span className="block text-neutral-400">geprüft {wann}</span>}
+      </Link>
+    );
+  }
 
   // Ausladezeit für alle Stände auf einmal (Nutzer 2026-12-03)
   async function ausladenFuerAlle() {
@@ -642,6 +729,7 @@ export default function VertriebStaendePage() {
                   </th>
                 ))}
                 <th>GPS</th>
+                {gIst && <th title="Stimmt das Google-Unternehmensprofil mit den Zeiten hier überein?">Google</th>}
                 {darfPflegen && <th></th>}
               </tr>
             </thead>
@@ -708,6 +796,7 @@ export default function VertriebStaendePage() {
                           )}
                         </Link>
                       </td>
+                      {gIst && <td className="whitespace-nowrap text-xs">{googleZelle(s)}</td>}
                       {darfPflegen && (
                         <td>
                           <button className="btn-secondary" onClick={() => bearbeiten(s)}>
@@ -718,7 +807,7 @@ export default function VertriebStaendePage() {
                     </tr>
                     {bearbeite === s.id && (
                       <tr>
-                        <td colSpan={darfPflegen ? 14 : 13}>{formular}</td>
+                        <td colSpan={(darfPflegen ? 14 : 13) + (gIst ? 1 : 0)}>{formular}</td>
                       </tr>
                     )}
                   </Fragment>

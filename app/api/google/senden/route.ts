@@ -69,6 +69,10 @@ export async function POST(request: Request) {
       await sb
         .from("vt_google_abgleich")
         .upsert({ stand_id: stand.id, soll: info.soll, art: "api", uebertragen_am: new Date().toISOString(), uebertragen_von: n.userId }, { onConflict: "stand_id" });
+      // Google hat angenommen -> das ist jetzt der Stand dort (ohne Migration 2026-12-04e still übersprungen)
+      await sb
+        .from("vt_google_ist")
+        .upsert({ stand_id: stand.id, google_id: stand.google_id, ist: info.soll, geprueft_am: new Date().toISOString() }, { onConflict: "stand_id" });
     }
     ergebnisse.push({ stand_id: stand.id, ok, meldung });
   }
