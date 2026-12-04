@@ -66,7 +66,10 @@ export async function taeglicherAbgleich(o: { probelauf: boolean; ausgeloest: "z
   if (error) throw new Error(error.message);
   const d = data as Daten | null;
   if (!d) return { uebersprungen: "Automatik nicht eingerichtet (Schlüssel passt nicht)." };
-  if (!d.aktiv && !o.probelauf) return { uebersprungen: "Automatik ist ausgeschaltet." };
+  // Ausgeschaltet: trotzdem den Stand bei Google lesen und merken (für die
+  // Aktualitäts-Anzeige in der Stände-Liste), aber nichts senden und nichts
+  // protokollieren.
+  const nurLesen = !d.aktiv && !o.probelauf;
 
   const lauf: LaufErgebnis = {
     zeit: new Date().toISOString(),
@@ -89,12 +92,14 @@ export async function taeglicherAbgleich(o: { probelauf: boolean; ausgeloest: "z
     if (e) throw new Error(e.message);
   };
 
+  if (nurLesen && !d.token) return { uebersprungen: "Automatik ist ausgeschaltet; nicht mit Google verbunden." };
   if (!d.token) {
     lauf.gestoppt = "Die App ist nicht mit Google verbunden.";
     await speichern();
     return lauf;
   }
   const z = entschluesseln<{ rt: string }>(d.token);
+  if (nurLesen && !z?.rt) return { uebersprungen: "Automatik ist ausgeschaltet; Google-Zugang nicht lesbar." };
   if (!z?.rt) {
     lauf.gestoppt = "Google-Zugang nicht lesbar - bitte neu verbinden.";
     await speichern();
@@ -107,9 +112,25 @@ export async function taeglicherAbgleich(o: { probelauf: boolean; ausgeloest: "z
     token = await zugriffstokenAus(z.rt);
     orte = new Map((await alleStandorte<GoogleLocation>(token)).map((l) => [googleStandortId(l.name), l]));
   } catch (e) {
+    if (nurLesen) return { uebersprungen: `Automatik ist ausgeschaltet; Google nicht lesbar (${(e as Error).message.slice(0, 200)}).` };
     lauf.gestoppt = (e as Error).message.slice(0, 300);
     await speichern();
     return lauf;
+  }
+
+  // Zuletzt bei Google gelesener Stand je Stand (vt_google_ist)
+  const ist = new Map<number, { stand_id: number; google_id: string; ist: GoogleSoll }>();
+  for (const s of d.staende) {
+    const loc = orte.get(s.google_id);
+    if (loc) ist.set(s.id, { stand_id: s.id, google_id: s.google_id, ist: googleZuSoll(loc, d.heute) });
+  }
+  const istSpeichern = async () => {
+    // ohne Migration 2026-12-04e nur still überspringen - der Abgleich selbst läuft weiter
+    await sb.rpc("google_auto_ist", { p_schluessel: geheim, p_ist: [...ist.values()] });
+  };
+  if (nurLesen) {
+    await istSpeichern();
+    return { uebersprungen: `Automatik ist ausgeschaltet - nur gelesen (${ist.size} Stände).` };
   }
 
   // Was weicht ab?
@@ -143,6 +164,7 @@ export async function taeglicherAbgleich(o: { probelauf: boolean; ausgeloest: "z
   if (plan.length > d.max) {
     lauf.gestoppt = `${plan.length} Stände weichen ab - mehr als die Obergrenze von ${d.max}. Nichts gesendet; bitte auf der Google-Seite prüfen.`;
     for (const p of plan.slice(0, 60)) lauf.details.push({ stand: `${p.s.nummer} ${p.s.name}`, ok: false, meldung: p.unterschiede.slice(0, 3).join(" · ") });
+    await istSpeichern();
     await speichern();
     return lauf;
   }
@@ -153,6 +175,11 @@ export async function taeglicherAbgleich(o: { probelauf: boolean; ausgeloest: "z
       if (p.zeitenAnders) await standortAendern(token, p.s.google_id, "regularHours,specialHours", felder, o.probelauf);
       if (p.statusAnders) await standortAendern(token, p.s.google_id, "openInfo.status", { openInfo: { status: p.soll.status } }, o.probelauf);
       lauf.gesendet++;
+      // Google hat angenommen: der neue Stand dort ist das Gesendete
+      if (!o.probelauf) {
+        const alt = ist.get(p.s.id);
+        if (alt) ist.set(p.s.id, { ...alt, ist: { ...alt.ist, ...(p.zeitenAnders ? { woche: p.soll.woche, sondertage: p.soll.sondertage } : {}), ...(p.statusAnders ? { status: p.soll.status } : {}) } });
+      }
       const meldung = `${o.probelauf ? "Probelauf ok" : "Gesendet"}: ${p.unterschiede.slice(0, 3).join(" · ")}`;
       lauf.details.push({ stand: `${p.s.nummer} ${p.s.name}`, ok: true, meldung });
       eintraege.push({
@@ -169,6 +196,7 @@ export async function taeglicherAbgleich(o: { probelauf: boolean; ausgeloest: "z
       eintraege.push({ stand_id: p.s.id, ok: false, meldung: `Automatik: ${meldung}` });
     }
   }
+  await istSpeichern();
   await speichern();
   return lauf;
 }

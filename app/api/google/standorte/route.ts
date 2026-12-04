@@ -12,6 +12,15 @@ export async function POST(request: Request) {
     const token = await zugriffstoken(n.sb);
     const orte = await alleStandorte<GoogleLocation>(token);
     const heute = heuteBerlin();
+    // Zuletzt gelesenen Stand je zugeordnetem Stand merken (Aktualität in der
+    // Stände-Liste). Klappt nur mit Schreibrecht (RLS) und nach Migration
+    // 2026-12-04e - sonst still übersprungen.
+    const { data: st } = await n.sb.from("vt_stand").select("id, google_id").not("google_id", "is", null);
+    const jeId = new Map(orte.map((l) => [googleStandortId(l.name), l]));
+    const zeilen = ((st as { id: number; google_id: string }[] | null) ?? [])
+      .filter((x) => jeId.has(x.google_id))
+      .map((x) => ({ stand_id: x.id, google_id: x.google_id, ist: googleZuSoll(jeId.get(x.google_id)!, heute), geprueft_am: new Date().toISOString() }));
+    if (zeilen.length) await n.sb.from("vt_google_ist").upsert(zeilen, { onConflict: "stand_id" });
     return Response.json({
       standorte: orte
         .map((l) => ({

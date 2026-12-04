@@ -293,3 +293,32 @@ export function standortVorschlag<T extends GoogleStandortKurz>(stand: { name: s
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Aktualität bei Google (Stände-Liste, Nutzer 2026-12-04): zuletzt gelesener
+// Google-Stand (vt_google_ist) gegen das aktuelle Soll der App.
+// ---------------------------------------------------------------------------
+export interface GoogleIst {
+  stand_id: number;
+  google_id: string;
+  ist: GoogleSoll;
+  geprueft_am: string;
+}
+export interface GoogleAktualitaet {
+  art: "aktuell" | "abweichend" | "ungeprueft" | "ohne";
+  kurz: string; // z. B. "Öffnungszeiten, Status"
+  details: string[];
+  geprueft_am: string | null;
+}
+export function googleAktualitaet(googleId: string | null | undefined, ist: GoogleIst | null | undefined, soll: GoogleSoll, heute: string): GoogleAktualitaet {
+  if (!googleId) return { art: "ohne", kurz: "", details: [], geprueft_am: null };
+  if (!ist || ist.google_id !== googleId) return { art: "ungeprueft", kurz: "", details: [], geprueft_am: null };
+  const details = abgleichUnterschiede(soll, ist.ist, heute, "bei Google");
+  if (!details.length) return { art: "aktuell", kurz: "", details, geprueft_am: ist.geprueft_am };
+  const teile = [
+    details.some((d) => d.startsWith("Status")) ? "Status" : "",
+    details.some((d) => WOCHENTAG_LANG.some((w) => w && d.startsWith(`${w}:`))) ? "Öffnungszeiten" : "",
+    details.some((d) => d.startsWith("Sondertag")) ? "Sondertage" : "",
+  ].filter(Boolean);
+  return { art: "abweichend", kurz: teile.join(", "), details, geprueft_am: ist.geprueft_am };
+}
