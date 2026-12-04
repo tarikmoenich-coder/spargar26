@@ -4,15 +4,17 @@
 // jedes Stands stehen - Öffnungszeiten, besondere Öffnungszeiten (Feiertage,
 // geschlossene Tage), geöffnet / vorübergehend geschlossen nach Eröffnung und
 // Schluss aus der Verkäuferplanung. Die App ist die einzige Quelle.
-// Bis die Google-Schnittstelle freigeschaltet ist: von Hand übertragen und hier
-// als übertragen markieren; die Seite zeigt, was sich seitdem geändert hat.
-// Rechenlogik: lib/googleAbgleich.ts.
+// Seit der API-Freigabe (2026-12-04): ein Admin verbindet die App einmal mit
+// Google; dann liest die Seite den echten Stand bei Google, schlägt die
+// Zuordnung Stand <-> Google-Standort vor und sendet (erst Probelauf, dann echt).
+// Ohne Verbindung bleibt der Weg von Hand (übertragen + markieren).
+// Rechenlogik: lib/googleAbgleich.ts, Server: lib/googleServer.ts + app/api/google/*.
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight, Copy, Store } from "lucide-react";
+import { Check, ChevronRight, Copy, Link2, RefreshCw, Send, Store, Unlink } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
-import { darf } from "@/lib/rollen";
+import { darf, istAdmin } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtFeiertag, VtGoogleAbgleich, VtStand, VtStandSaison, VtStandZeit, VtTagAenderung } from "@/lib/types";
@@ -24,10 +26,13 @@ import {
   googleSollBerechnen,
   periodenText,
   sollAlsText,
+  standortVorschlag,
   STATUS_TEXT,
   WOCHENTAG_LANG,
   type AbgleichZustand,
+  type GoogleSoll,
   type GoogleSollInfo,
+  type GoogleStandortKurz,
 } from "@/lib/googleAbgleich";
 
 const RASTER =
@@ -40,17 +45,36 @@ function zeitpunktDE(iso: string): string {
   return new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
+type GStandort = GoogleStandortKurz & { ist: GoogleSoll; statusRoh: string | null };
+type Zugang = { konto: string | null; verbunden_am: string };
+
+async function api<T>(pfad: string, body?: object, method = "POST"): Promise<T> {
+  const { data } = await getSupabaseClient().auth.getSession();
+  const res = await fetch(pfad, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((j as { error?: string }).error ?? `Fehler ${res.status}`);
+  return j as T;
+}
+
 type Zeile = {
   s: VtStand;
   info: GoogleSollInfo;
   abgleich: VtGoogleAbgleich | null;
   zustand: AbgleichZustand;
   unterschiede: string[];
+  // nur wenn der Google-Stand geladen ist und der Stand zugeordnet ist
+  google: GStandort | null;
+  googleUnterschiede: string[] | null;
 };
 
 export default function VertriebGooglePage() {
   const { profile } = useProfile();
   const darfSchreiben = darf(profile, "vertrieb.planung:S");
+  const admin = istAdmin(profile);
 
   const [staende, setStaende] = useState<VtStand[]>([]);
   const [zeiten, setZeiten] = useState<VtStandZeit[]>([]);
@@ -69,18 +93,26 @@ export default function VertriebGooglePage() {
   const [idEntwurf, setIdEntwurf] = useState("");
   const [speichert, setSpeichert] = useState(false);
 
+  const [zugang, setZugang] = useState<Zugang | null>(null);
+  const [ohneZugangTabelle, setOhneZugangTabelle] = useState(false);
+  const [gStandorte, setGStandorte] = useState<GStandort[] | null>(null);
+  const [gLaedt, setGLaedt] = useState(false);
+  const [sendet, setSendet] = useState(false);
+  const [ergebnis, setErgebnis] = useState<Map<number, { ok: boolean; meldung: string; probelauf: boolean }>>(new Map());
+
   const heute = heuteIso();
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
     const jahr = Number(heuteIso().slice(0, 4));
-    const [s, z, ss, f, a, g] = await Promise.all([
+    const [s, z, ss, f, a, g, gz] = await Promise.all([
       sb.from("vt_stand").select("*").eq("aktiv", true).order("nummer"),
       sb.from("vt_stand_zeit").select("*"),
       sb.from("vt_stand_saison").select("*").in("saison_jahr", [...new Set([jahr, planungsSaison()])]),
       sb.from("vt_feiertag").select("*").gte("datum", heuteIso()),
       sb.from("vt_tag_aenderung").select("*").gte("datum", heuteIso()).or("geschlossen.eq.true,employee_id.is.null"),
       sb.from("vt_google_abgleich").select("*"),
+      sb.from("google_zugang").select("konto, verbunden_am").maybeSingle(),
     ]);
     const err = s.error ?? z.error ?? ss.error ?? f.error ?? a.error;
     setFehler(err ? err.message : null);
@@ -91,10 +123,37 @@ export default function VertriebGooglePage() {
     setAenderungen((a.data as VtTagAenderung[]) ?? []);
     setOhneMigration(!!g.error);
     setAbgleiche(g.error ? [] : ((g.data as VtGoogleAbgleich[]) ?? []));
+    setOhneZugangTabelle(!!gz.error);
+    setZugang(gz.error ? null : ((gz.data as Zugang | null) ?? null));
     setLoading(false);
   }, []);
   useEffect(() => {
     load();
+  }, [load]);
+
+  // Rückkehr von der Google-Anmeldung: verschlüsselter Zugang im #-Teil
+  useEffect(() => {
+    const h = new URLSearchParams(window.location.hash.slice(1));
+    const blob = h.get("google_zugang");
+    const gf = h.get("google_fehler");
+    if (!blob && !gf) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    if (gf) {
+      setFehler(
+        gf === "access_denied"
+          ? "Google-Anmeldung abgebrochen."
+          : gf === "bereich_fehlt"
+            ? "Bei der Anmeldung wurde der Zugriff auf das Unternehmensprofil nicht erlaubt - bitte neu verbinden und den Haken setzen."
+            : `Google-Anmeldung fehlgeschlagen (${gf}).`
+      );
+      return;
+    }
+    api<{ konto: string | null }>("/api/google/zugang", { blob })
+      .then((r) => {
+        setMeldung(`Mit Google verbunden${r.konto ? ` (${r.konto})` : ""}.`);
+        load();
+      })
+      .catch((e) => setFehler((e as Error).message));
   }, [load]);
 
   const zeilen: Zeile[] = useMemo(() => {
@@ -110,14 +169,19 @@ export default function VertriebGooglePage() {
       const abgleich = abgleichVon.get(s.id) ?? null;
       const unterschiede = abgleichUnterschiede(info.soll, abgleich?.soll ?? null, heute);
       const zustand: AbgleichZustand = !abgleich ? "nie" : unterschiede.length ? "geaendert" : "aktuell";
-      return { s, info, abgleich, zustand, unterschiede };
+      const google = (s.google_id && gStandorte?.find((g) => g.id === s.google_id)) || null;
+      const googleUnterschiede = google ? abgleichUnterschiede(info.soll, google.ist, heute, "bei Google") : null;
+      return { s, info, abgleich, zustand, unterschiede, google, googleUnterschiede };
     });
-  }, [staende, zeiten, standSaison, feiertage, aenderungen, abgleiche, heute]);
+  }, [staende, zeiten, standSaison, feiertage, aenderungen, abgleiche, heute, gStandorte]);
+
+  // Mit geladenem Google-Stand zählt der echte Vergleich, sonst der letzte Übertrag
+  const zuTun = (z: Zeile) => (z.googleUnterschiede ? z.googleUnterschiede.length > 0 : z.zustand !== "aktuell");
 
   const anzahl = useMemo(
     () => ({
       alle: zeilen.length,
-      offen: zeilen.filter((z) => z.zustand !== "aktuell").length,
+      offen: zeilen.filter(zuTun).length,
       ohneId: zeilen.filter((z) => !z.s.google_id).length,
       wechselBald: zeilen.filter((z) => z.info.naechsterWechsel && z.info.naechsterWechsel.datum <= plus7(heute)).length,
     }),
@@ -128,7 +192,7 @@ export default function VertriebGooglePage() {
     const q = sucheNormal(suche);
     return zeilen
       .filter((z) => !q || sucheNormal(`${z.s.nummer} ${z.s.name} ${z.s.adresse ?? ""}`).includes(q))
-      .filter((z) => (filter === "offen" ? z.zustand !== "aktuell" : filter === "ohneId" ? !z.s.google_id : true));
+      .filter((z) => (filter === "offen" ? zuTun(z) : filter === "ohneId" ? !z.s.google_id : true));
   }, [zeilen, suche, filter]);
 
   function aufklappen(id: number) {
@@ -177,6 +241,75 @@ export default function VertriebGooglePage() {
     await load();
   }
 
+  async function verbinden() {
+    try {
+      const { url } = await api<{ url: string }>("/api/google/verbinden");
+      window.location.href = url;
+    } catch (e) {
+      setFehler((e as Error).message);
+    }
+  }
+  async function trennen() {
+    if (!confirm("Verbindung zu Google trennen? Senden geht dann erst nach erneutem Verbinden.")) return;
+    try {
+      await api("/api/google/zugang", undefined, "DELETE");
+      setGStandorte(null);
+      setMeldung("Verbindung zu Google getrennt.");
+      await load();
+    } catch (e) {
+      setFehler((e as Error).message);
+    }
+  }
+  async function googleLaden() {
+    setGLaedt(true);
+    setFehler(null);
+    try {
+      const r = await api<{ standorte: GStandort[] }>("/api/google/standorte");
+      setGStandorte(r.standorte);
+      setMeldung(`${r.standorte.length} Google-Standorte gelesen.`);
+    } catch (e) {
+      setFehler((e as Error).message);
+    }
+    setGLaedt(false);
+  }
+  async function senden(ids: number[], probelauf: boolean) {
+    if (!ids.length) return;
+    if (!probelauf && !confirm(`${ids.length} Stand/Stände jetzt bei Google ändern?`)) return;
+    setSendet(true);
+    setFehler(null);
+    try {
+      const r = await api<{ ergebnisse: { stand_id: number; ok: boolean; meldung: string }[] }>("/api/google/senden", { stand_ids: ids, probelauf });
+      setErgebnis((alt) => {
+        const m = new Map(alt);
+        for (const e of r.ergebnisse) m.set(e.stand_id, { ...e, probelauf });
+        return m;
+      });
+      const fehlgeschlagen = r.ergebnisse.filter((e) => !e.ok).length;
+      setMeldung(
+        `${probelauf ? "Probelauf" : "Senden"}: ${r.ergebnisse.length - fehlgeschlagen} in Ordnung${fehlgeschlagen ? `, ${fehlgeschlagen} mit Fehler (Details beim Stand)` : ""}.`
+      );
+      if (!probelauf) {
+        await load();
+        await googleLaden();
+      }
+    } catch (e) {
+      setFehler((e as Error).message);
+    }
+    setSendet(false);
+  }
+  async function zuordnen(s: VtStand, googleId: string) {
+    setSpeichert(true);
+    const { error } = await getSupabaseClient().from("vt_stand").update({ google_id: googleId || null }).eq("id", s.id);
+    setSpeichert(false);
+    if (error) return setFehler(error.code === "23505" ? "Dieser Google-Standort ist schon einem anderen Stand zugeordnet." : error.message);
+    setFehler(null);
+    setMeldung(`${s.nummer} ${s.name}: ${googleId ? "zugeordnet" : "Zuordnung entfernt"}.`);
+    await load();
+  }
+
+  const vergeben = useMemo(() => new Set(staende.map((s) => s.google_id).filter(Boolean)), [staende]);
+  const sendbar = zeilen.filter((z) => z.s.google_id && z.googleUnterschiede && z.googleUnterschiede.length > 0).map((z) => z.s.id);
+
   async function textKopieren(z: Zeile) {
     try {
       await navigator.clipboard.writeText(sollAlsText(`${z.s.nummer} ${z.s.name}`, z.info.soll));
@@ -195,10 +328,55 @@ export default function VertriebGooglePage() {
         beschreibung="Was im Google-Unternehmensprofil jedes Stands stehen muss. Die App ist die einzige Quelle: Öffnungszeiten aus den Ständen, geschlossene Tage und Feiertage aus der Woche, geöffnet oder geschlossen aus Eröffnung und Schluss."
       />
 
-      <div className="rounded-lg border border-linie bg-white px-4 py-3 text-sm text-neutral-700">
-        <span className="font-medium text-neutral-900">Google-Schnittstelle noch nicht freigeschaltet.</span> Bis dahin: Änderungen von Hand ins
-        Unternehmensprofil übertragen und den Stand hier als übertragen markieren. Mit der Freigabe sendet die App dasselbe automatisch.
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-linie bg-white px-4 py-3 text-sm text-neutral-700">
+        {ohneZugangTabelle ? (
+          <span>
+            Für die Google-Verbindung fehlt noch die Datenbank-Erweiterung (migration_2026-12-04b_google_zugang.sql). Bis dahin: von Hand übertragen
+            und hier markieren.
+          </span>
+        ) : zugang ? (
+          <>
+            <span className="min-w-0 flex-1">
+              <span className="font-medium text-neutral-900">Mit Google verbunden</span>
+              {zugang.konto ? ` · ${zugang.konto}` : ""} · seit {zeitpunktDE(zugang.verbunden_am)}
+              {gStandorte && <span className="text-neutral-500"> · {gStandorte.length} Google-Standorte gelesen</span>}
+            </span>
+            <button className="btn-secondary" disabled={gLaedt} onClick={googleLaden}>
+              <RefreshCw className={`h-4 w-4 ${gLaedt ? "animate-spin" : ""}`} /> {gStandorte ? "Neu laden" : "Stand bei Google laden"}
+            </button>
+            {admin && (
+              <button className="btn-secondary" onClick={trennen}>
+                <Unlink className="h-4 w-4" /> Trennen
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="min-w-0 flex-1">
+              <span className="font-medium text-neutral-900">Noch nicht mit Google verbunden.</span>{" "}
+              {admin
+                ? "Einmal mit dem Google-Konto anmelden, das Inhaber der Unternehmensprofile ist."
+                : "Ein Admin muss die App einmal mit Google verbinden. Bis dahin: von Hand übertragen und hier markieren."}
+            </span>
+            {admin && (
+              <button className="btn" onClick={verbinden}>
+                <Link2 className="h-4 w-4" /> Mit Google verbinden
+              </button>
+            )}
+          </>
+        )}
       </div>
+      {gStandorte && darfSchreiben && sendbar.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-neutral-700">{sendbar.length} zugeordnete Stände weichen bei Google ab.</span>
+          <button className="btn-secondary" disabled={sendet} onClick={() => senden(sendbar, true)}>
+            Probelauf für alle
+          </button>
+          <button className="btn" disabled={sendet} onClick={() => senden(sendbar, false)}>
+            <Send className="h-4 w-4" /> Alle an Google senden
+          </button>
+        </div>
+      )}
 
       {ohneMigration && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -213,7 +391,7 @@ export default function VertriebGooglePage() {
         {(
           [
             ["alle", `Alle ${anzahl.alle}`],
-            ["offen", `Zu übertragen ${anzahl.offen}`],
+            ["offen", `${gStandorte ? "Abweichend" : "Zu übertragen"} ${anzahl.offen}`],
             ["ohneId", `Ohne Google-ID ${anzahl.ohneId}`],
           ] as const
         ).map(([k, text]) => (
@@ -273,7 +451,15 @@ export default function VertriebGooglePage() {
                   </span>
                   <span className="text-neutral-700 max-md:hidden">{z.info.soll.sondertage.length || <span className="text-neutral-400">–</span>}</span>
                   <span>
-                    {z.zustand === "aktuell" ? (
+                    {z.googleUnterschiede ? (
+                      z.googleUnterschiede.length === 0 ? (
+                        <span className="text-neutral-600">bei Google gleich</span>
+                      ) : (
+                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200">
+                          {z.googleUnterschiede.length} Abweichung{z.googleUnterschiede.length === 1 ? "" : "en"}
+                        </span>
+                      )
+                    ) : z.zustand === "aktuell" ? (
                       <span className="text-neutral-600">übertragen {zeitpunktDE(z.abgleich!.uebertragen_am)}</span>
                     ) : z.zustand === "geaendert" ? (
                       <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200">
@@ -335,7 +521,20 @@ export default function VertriebGooglePage() {
                     </div>
 
                     <div className="flex flex-col gap-4">
-                      {z.zustand === "geaendert" && (
+                      {z.googleUnterschiede && z.googleUnterschiede.length > 0 && (
+                        <section className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                          <h3 className="mb-1 font-semibold text-amber-900">Bei Google steht etwas anderes</h3>
+                          <ul className="list-disc pl-5 text-amber-900">
+                            {z.googleUnterschiede.map((u) => (
+                              <li key={u}>{u}</li>
+                            ))}
+                          </ul>
+                        </section>
+                      )}
+                      {z.googleUnterschiede && z.googleUnterschiede.length === 0 && (
+                        <p className="text-neutral-600">Bei Google steht genau das, was die App vorgibt.</p>
+                      )}
+                      {!z.googleUnterschiede && z.zustand === "geaendert" && (
                         <section className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
                           <h3 className="mb-1 font-semibold text-amber-900">Seit dem letzten Übertragen geändert</h3>
                           <ul className="list-disc pl-5 text-amber-900">
@@ -355,10 +554,32 @@ export default function VertriebGooglePage() {
                           </ul>
                         </section>
                       )}
+                      {zugang && darfSchreiben && (
+                        <section className="flex flex-col gap-2">
+                          <h3 className="font-semibold text-neutral-900">An Google senden</h3>
+                          {!z.s.google_id ? (
+                            <p className="text-neutral-600">Erst unten den Google-Standort zuordnen.</p>
+                          ) : (
+                            <div className="flex flex-wrap gap-2">
+                              <button className="btn-secondary" disabled={sendet} onClick={() => senden([z.s.id], true)}>
+                                Probelauf
+                              </button>
+                              <button className="btn" disabled={sendet} onClick={() => senden([z.s.id], false)}>
+                                <Send className="h-4 w-4" /> An Google senden
+                              </button>
+                            </div>
+                          )}
+                          {ergebnis.get(z.s.id) && (
+                            <p className={`text-xs ${ergebnis.get(z.s.id)!.ok ? "text-emerald-800" : "text-red-700"}`}>{ergebnis.get(z.s.id)!.meldung}</p>
+                          )}
+                        </section>
+                      )}
                       <section className="flex flex-col gap-2">
-                        <h3 className="font-semibold text-neutral-900">Übertragen</h3>
+                        <h3 className="font-semibold text-neutral-900">{zugang ? "Von Hand" : "Übertragen"}</h3>
                         <p className="text-neutral-600">
-                          Im Unternehmensprofil „{z.s.name}“ Status, Öffnungszeiten und besondere Öffnungszeiten wie links eintragen, dann hier markieren.
+                          {zugang
+                            ? "Nur falls nötig: Text kopieren oder einen von Hand übertragenen Stand markieren."
+                            : `Im Unternehmensprofil „${z.s.name}“ Status, Öffnungszeiten und besondere Öffnungszeiten wie links eintragen, dann hier markieren.`}
                         </p>
                         <div className="flex flex-wrap gap-2">
                           <button className="btn-secondary" onClick={() => textKopieren(z)}>
@@ -366,7 +587,7 @@ export default function VertriebGooglePage() {
                           </button>
                           {darfSchreiben && (
                             <button
-                              className="btn"
+                              className={zugang ? "btn-secondary" : "btn"}
                               disabled={speichert || ohneMigration || z.zustand === "aktuell"}
                               onClick={() => alsUebertragen(z)}
                             >
@@ -378,7 +599,17 @@ export default function VertriebGooglePage() {
                           <p className="text-xs text-neutral-500">Zuletzt übertragen am {zeitpunktDE(z.abgleich.uebertragen_am)}.</p>
                         )}
                       </section>
-                      {darfSchreiben && (
+                      {darfSchreiben && gStandorte && (
+                        <ZuordnungWahl
+                          key={`${z.s.id}-${z.s.google_id ?? ""}`}
+                          stand={z.s}
+                          standorte={gStandorte}
+                          vergeben={vergeben}
+                          speichert={speichert}
+                          onSpeichern={(id) => zuordnen(z.s, id)}
+                        />
+                      )}
+                      {darfSchreiben && !gStandorte && (
                         <section className="flex flex-col gap-1.5">
                           <label htmlFor={`gid-${z.s.id}`} className="font-semibold text-neutral-900">
                             Google-Unternehmensprofil-ID
@@ -400,7 +631,11 @@ export default function VertriebGooglePage() {
                               Speichern
                             </button>
                           </div>
-                          <p className="text-xs text-neutral-500">Steht bei Google unter Profil → ⋮ → Profileinstellungen. Wird für das automatische Senden gebraucht.</p>
+                          <p className="text-xs text-neutral-500">
+                            {zugang
+                              ? "Einfacher: oben „Stand bei Google laden“ - dann gibt es hier eine Auswahl mit Vorschlag."
+                              : "Steht bei Google unter Profil → ⋮ → Profileinstellungen. Wird für das automatische Senden gebraucht."}
+                          </p>
                         </section>
                       )}
                     </div>
@@ -419,4 +654,52 @@ function plus7(datum: string): string {
   const d = new Date(`${datum}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 7);
   return d.toISOString().slice(0, 10);
+}
+
+// Zuordnung Stand <-> Google-Standort aus der gelesenen Liste, mit Vorschlag
+function ZuordnungWahl({
+  stand,
+  standorte,
+  vergeben,
+  speichert,
+  onSpeichern,
+}: {
+  stand: VtStand;
+  standorte: GStandort[];
+  vergeben: Set<string | null | undefined>;
+  speichert: boolean;
+  onSpeichern: (id: string) => void;
+}) {
+  const vorschlag = useMemo(
+    () => (stand.google_id ? null : standortVorschlag(stand, standorte.filter((g) => !vergeben.has(g.id)))),
+    [stand, standorte, vergeben]
+  );
+  const [wahl, setWahl] = useState(stand.google_id ?? vorschlag?.id ?? "");
+  const aktuell = standorte.find((g) => g.id === stand.google_id);
+  return (
+    <section className="flex flex-col gap-1.5">
+      <label htmlFor={`gw-${stand.id}`} className="font-semibold text-neutral-900">
+        Google-Standort
+      </label>
+      {stand.google_id && !aktuell && (
+        <p className="text-xs text-red-700">Die gespeicherte Google-ID {stand.google_id} gibt es in eurem Google-Konto nicht - bitte neu zuordnen.</p>
+      )}
+      {vorschlag && <p className="text-xs text-neutral-600">Vorschlag nach Name/Adresse - bitte prüfen.</p>}
+      <div className="flex gap-2">
+        <select id={`gw-${stand.id}`} value={wahl} onChange={(e) => setWahl(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-linie px-3 py-1.5">
+          <option value="">– nicht zugeordnet –</option>
+          {standorte.map((g) => (
+            <option key={g.id} value={g.id} disabled={g.id !== stand.google_id && vergeben.has(g.id)}>
+              {g.titel}
+              {g.adresse ? ` – ${g.adresse}` : ""}
+              {g.id !== stand.google_id && vergeben.has(g.id) ? " (schon vergeben)" : ""}
+            </option>
+          ))}
+        </select>
+        <button className="btn-secondary" disabled={speichert || wahl === (stand.google_id ?? "")} onClick={() => onSpeichern(wahl)}>
+          Speichern
+        </button>
+      </div>
+    </section>
+  );
 }
