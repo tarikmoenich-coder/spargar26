@@ -2632,6 +2632,8 @@ export interface VtStand {
   ausladen_min: number;
   // Kontrolltakt in Tagen (Migration 2026-12-03d), leer = Standard
   kontroll_tage?: number | null;
+  // Unternehmensprofil-ID des Google-Standorts (Migration 2026-12-04), leer = nicht zugeordnet
+  google_id?: string | null;
 }
 
 // Zeile vorhanden = an diesem Halbtag geöffnet. wochentag ISO 1=Mo..7=So.
@@ -2695,6 +2697,16 @@ export interface VtAbwesenheit {
 }
 
 // Eröffnung/Schluss je Stand und Saison (migration_2026-11-26d); null = ganze Saison
+// Zuletzt an Google übertragener Stand je Verkaufsstand (Migration 2026-12-04)
+export interface VtGoogleAbgleich {
+  id: number;
+  stand_id: number;
+  soll: import("@/lib/googleAbgleich").GoogleSoll;
+  art: "manuell" | "api";
+  uebertragen_am: string;
+  uebertragen_von: string | null;
+}
+
 export interface VtStandSaison {
   id: number;
   stand_id: number;
