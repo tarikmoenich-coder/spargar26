@@ -1,0 +1,3 @@
+{
+  "crons": [{ "path": "/api/google/taeglich", "schedule": "0 4 * * *" }]
+}

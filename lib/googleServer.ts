@@ -130,11 +130,16 @@ export async function zugriffstoken(sb: SupabaseClient): Promise<string> {
   if (!data) throw new Error("Die App ist noch nicht mit Google verbunden.");
   const z = entschluesseln<{ rt: string }>(data.token_verschluesselt);
   if (!z?.rt) throw new Error("Google-Zugang nicht lesbar - bitte neu verbinden.");
+  return zugriffstokenAus(z.rt);
+}
+
+// Kurzlebiges Zugriffstoken aus dem dauerhaften Zugang (refresh token)
+export async function zugriffstokenAus(refreshToken: string): Promise<string> {
   const { id, secret } = geheimnis();
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: id, client_secret: secret, refresh_token: z.rt, grant_type: "refresh_token" }),
+    body: new URLSearchParams({ client_id: id, client_secret: secret, refresh_token: refreshToken, grant_type: "refresh_token" }),
   });
   const j = (await res.json()) as { access_token?: string; error?: string };
   if (!j.access_token) throw new Error(j.error === "invalid_grant" ? "Google-Zugang abgelaufen oder widerrufen - bitte neu verbinden." : `Google-Anmeldung fehlgeschlagen (${j.error ?? res.status}).`);
