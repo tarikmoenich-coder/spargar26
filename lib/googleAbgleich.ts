@@ -58,7 +58,7 @@ const hhmm = (t: string) => t.slice(0, 5);
 
 // Perioden eines Plan-Wochentags; Vormittag und Nachmittag, die nahtlos
 // aneinanderstoßen, werden zu einer Periode (so zeigt Google es ohnehin).
-function periodenAm(zeiten: VtStandZeit[], planTag: number, ohne: Set<string> = new Set()): GooglePeriode[] {
+export function periodenAm(zeiten: VtStandZeit[], planTag: number, ohne: Set<string> = new Set()): GooglePeriode[] {
   const p = zeiten
     .filter((z) => z.wochentag === planTag && !ohne.has(z.halbtag))
     .sort((a, b) => a.von.localeCompare(b.von))

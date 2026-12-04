@@ -6,6 +6,11 @@ schreibt sie mit dem **Supabase-Service-Key** nach `wetter_station`,
 `wetter_stunde` und `wetter_feld`. Konzept: `docs/wetter-konzept.md`.
 Quelle: Deutscher Wetterdienst (Open Data) – die App nennt die Quelle.
 
+Seit 2026-12-04 auch für jeden **aktiven Verkaufsstand mit Koordinaten**
+(Tabelle `wetter_stand`, Migration `2026-12-04d`, Anzeige unter Wetter →
+Stände). Fehlt die Migration, läuft der Poller trotzdem weiter und meldet das
+nur.
+
 Läuft stündlich um :20 (die DWD-Ausgaben kommen ca. 1 h nach 03/09/15/21 UTC);
 eine Station wird nur neu geschrieben, wenn der DWD eine neue Ausgabe hat.
 

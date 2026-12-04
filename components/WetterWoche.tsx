@@ -82,6 +82,12 @@ export function WetterSymbol({ tag, className = "h-6 w-6" }: { tag: WetterTag; c
   return <Icon className={`${className} ${farbe} shrink-0`} aria-label={WETTER_ART_TEXT[art]} />;
 }
 
+// Symbol für eine fertige Wetterart (z. B. stundenArt() einer Stunde)
+export function WetterArtSymbol({ art, className = "h-6 w-6" }: { art: WetterArt; className?: string }) {
+  const { Icon, farbe } = SYMBOL[art];
+  return <Icon className={`${className} ${farbe} shrink-0`} aria-label={WETTER_ART_TEXT[art]} />;
+}
+
 // Heute (falls noch genug Stunden übrig) plus die folgenden Tage, max. 7
 // bzw. 10. Der angeschnittene letzte MOSMIX-Tag (Vorhersage endet nach 240 h)
 // fällt weg, sonst wären Min/Max nur aus wenigen Stunden.
