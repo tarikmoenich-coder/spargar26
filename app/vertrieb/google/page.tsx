@@ -11,7 +11,7 @@
 // Rechenlogik: lib/googleAbgleich.ts, Server: lib/googleServer.ts + app/api/google/*.
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronRight, Copy, Link2, RefreshCw, Send, Store, Unlink } from "lucide-react";
+import { Check, ChevronRight, Clock, Copy, Link2, RefreshCw, Send, Store, Unlink } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
 import { darf, istAdmin } from "@/lib/rollen";
@@ -47,6 +47,18 @@ function zeitpunktDE(iso: string): string {
 
 type GStandort = GoogleStandortKurz & { ist: GoogleSoll; statusRoh: string | null };
 type Zugang = { konto: string | null; verbunden_am: string };
+type Lauf = {
+  zeit: string;
+  probelauf: boolean;
+  ausgeloest: "zeitplan" | "hand";
+  geprueft: number;
+  abweichend: number;
+  gesendet: number;
+  fehler: number;
+  gestoppt: string | null;
+  details: { stand: string; meldung: string; ok: boolean }[];
+};
+type Auto = { aktiv: boolean; max_aenderungen: number; letzter_lauf_am: string | null; letzter_lauf: Lauf | null };
 
 async function api<T>(pfad: string, body?: object, method = "POST"): Promise<T> {
   const { data } = await getSupabaseClient().auth.getSession();
@@ -94,6 +106,8 @@ export default function VertriebGooglePage() {
   const [speichert, setSpeichert] = useState(false);
 
   const [zugang, setZugang] = useState<Zugang | null>(null);
+  const [auto, setAuto] = useState<Auto | null>(null);
+  const [ohneAutoTabelle, setOhneAutoTabelle] = useState(false);
   const [ohneZugangTabelle, setOhneZugangTabelle] = useState(false);
   const [gStandorte, setGStandorte] = useState<GStandort[] | null>(null);
   const [gLaedt, setGLaedt] = useState(false);
@@ -105,7 +119,7 @@ export default function VertriebGooglePage() {
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
     const jahr = Number(heuteIso().slice(0, 4));
-    const [s, z, ss, f, a, g, gz] = await Promise.all([
+    const [s, z, ss, f, a, g, gz, ga] = await Promise.all([
       sb.from("vt_stand").select("*").eq("aktiv", true).order("nummer"),
       sb.from("vt_stand_zeit").select("*"),
       sb.from("vt_stand_saison").select("*").in("saison_jahr", [...new Set([jahr, planungsSaison()])]),
@@ -113,6 +127,7 @@ export default function VertriebGooglePage() {
       sb.from("vt_tag_aenderung").select("*").gte("datum", heuteIso()).or("geschlossen.eq.true,employee_id.is.null"),
       sb.from("vt_google_abgleich").select("*"),
       sb.from("google_zugang").select("konto, verbunden_am").maybeSingle(),
+      sb.from("google_auto").select("aktiv, max_aenderungen, letzter_lauf_am, letzter_lauf").maybeSingle(),
     ]);
     const err = s.error ?? z.error ?? ss.error ?? f.error ?? a.error;
     setFehler(err ? err.message : null);
@@ -125,6 +140,8 @@ export default function VertriebGooglePage() {
     setAbgleiche(g.error ? [] : ((g.data as VtGoogleAbgleich[]) ?? []));
     setOhneZugangTabelle(!!gz.error);
     setZugang(gz.error ? null : ((gz.data as Zugang | null) ?? null));
+    setOhneAutoTabelle(!!ga.error);
+    setAuto(ga.error ? null : ((ga.data as Auto | null) ?? null));
     setLoading(false);
   }, []);
   useEffect(() => {
@@ -366,6 +383,15 @@ export default function VertriebGooglePage() {
           </>
         )}
       </div>
+      {zugang && !ohneAutoTabelle && (
+        <AutomatikKasten
+          auto={auto}
+          admin={admin}
+          onFehler={setFehler}
+          onMeldung={setMeldung}
+          onGeaendert={load}
+        />
+      )}
       {gStandorte && darfSchreiben && sendbar.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-neutral-700">{sendbar.length} zugeordnete Stände weichen bei Google ab.</span>
@@ -701,5 +727,108 @@ function ZuordnungWahl({
         </button>
       </div>
     </section>
+  );
+}
+
+function zeitDE(iso: string): string {
+  return new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+// Täglicher automatischer Abgleich: Status, letzter Lauf, an/aus + Probelauf (Admin)
+function AutomatikKasten({
+  auto,
+  admin,
+  onFehler,
+  onMeldung,
+  onGeaendert,
+}: {
+  auto: Auto | null;
+  admin: boolean;
+  onFehler: (t: string | null) => void;
+  onMeldung: (t: string | null) => void;
+  onGeaendert: () => Promise<void>;
+}) {
+  const [max, setMax] = useState(String(auto?.max_aenderungen ?? 20));
+  const [laeuft, setLaeuft] = useState(false);
+  const [details, setDetails] = useState(false);
+  const aktiv = !!auto?.aktiv;
+  const l = auto?.letzter_lauf ?? null;
+
+  async function einstellen(neuAktiv: boolean) {
+    const m = Number(max);
+    if (!Number.isInteger(m) || m < 1 || m > 200) return onFehler("Obergrenze: eine ganze Zahl von 1 bis 200.");
+    if (neuAktiv && !confirm(`Täglichen Abgleich einschalten? Die App sendet dann jeden Morgen alle Abweichungen an Google (höchstens ${m} Stände pro Lauf).`)) return;
+    setLaeuft(true);
+    try {
+      await api("/api/google/automatik", { aktion: "einstellen", aktiv: neuAktiv, max: m });
+      onMeldung(neuAktiv ? "Täglicher Abgleich eingeschaltet." : "Täglicher Abgleich ausgeschaltet.");
+      await onGeaendert();
+    } catch (e) {
+      onFehler((e as Error).message);
+    }
+    setLaeuft(false);
+  }
+  async function probelauf() {
+    setLaeuft(true);
+    onFehler(null);
+    try {
+      const r = await api<Lauf | { uebersprungen: string }>("/api/google/automatik", { aktion: "probelauf" });
+      if ("uebersprungen" in r) onMeldung(`Probelauf übersprungen: ${r.uebersprungen}`);
+      else onMeldung(`Probelauf: ${r.abweichend} Stände weichen ab${r.gestoppt ? " - gestoppt, siehe unten" : `, ${r.gesendet} hätte Google angenommen, ${r.fehler} Fehler`}.`);
+      setDetails(true);
+      await onGeaendert();
+    } catch (e) {
+      onFehler((e as Error).message);
+    }
+    setLaeuft(false);
+  }
+
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-linie bg-white px-4 py-3 text-sm text-neutral-700">
+      <div className="flex flex-wrap items-center gap-3">
+        <Clock className="h-4 w-4 text-neutral-400" />
+        <span className="min-w-0 flex-1">
+          <span className="font-medium text-neutral-900">Täglicher Abgleich {aktiv ? "an" : "aus"}</span>
+          {aktiv ? ` · jeden Morgen zwischen 5 und 7 Uhr, höchstens ${auto?.max_aenderungen} Stände pro Lauf` : " · bis dahin über die Knöpfe senden"}
+        </span>
+        {admin && (
+          <>
+            <label className="flex items-center gap-1.5 text-xs text-neutral-600">
+              Obergrenze
+              <input value={max} onChange={(e) => setMax(e.target.value)} inputMode="numeric" className="w-14 rounded-lg border border-linie px-2 py-1 text-sm tabular-nums" />
+            </label>
+            <button className="btn-secondary" disabled={laeuft} onClick={probelauf}>
+              Probelauf jetzt
+            </button>
+            <button className={aktiv ? "btn-secondary" : "btn"} disabled={laeuft} onClick={() => einstellen(!aktiv)}>
+              {aktiv ? "Ausschalten" : "Einschalten"}
+            </button>
+          </>
+        )}
+      </div>
+      {l && (
+        <div className="flex flex-col gap-1">
+          <button className="text-left" onClick={() => setDetails((x) => !x)}>
+            <span className={l.gestoppt || l.fehler ? "text-amber-800" : "text-neutral-600"}>
+              Letzter Lauf {zeitDE(l.zeit)}
+              {l.probelauf ? " (Probelauf)" : ""}:{" "}
+              {l.gestoppt
+                ? `gestoppt - ${l.gestoppt}`
+                : `${l.geprueft} geprüft, ${l.abweichend} abweichend, ${l.gesendet} ${l.probelauf ? "geprüft ok" : "gesendet"}${l.fehler ? `, ${l.fehler} Fehler` : ""}`}
+            </span>
+            {l.details.length > 0 && <span className="ml-2 text-xs text-emerald-800 underline">{details ? "weniger" : "Details"}</span>}
+          </button>
+          {details && l.details.length > 0 && (
+            <ul className="flex flex-col gap-0.5 pl-1 text-xs">
+              {l.details.map((d, i) => (
+                <li key={i} className={d.ok ? "text-neutral-600" : "text-red-700"}>
+                  <span className="font-medium">{d.stand}:</span> {d.meldung}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
