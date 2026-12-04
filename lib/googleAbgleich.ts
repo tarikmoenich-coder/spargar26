@@ -155,14 +155,14 @@ export type AbgleichZustand = "nie" | "geaendert" | "aktuell";
 
 // Was hat sich seit dem letzten Übertragen geändert? Vergangene Sondertage
 // zählen nicht (die fallen von selbst weg).
-export function abgleichUnterschiede(soll: GoogleSoll, uebertragen: GoogleSoll | null, heute: string): string[] {
+export function abgleichUnterschiede(soll: GoogleSoll, uebertragen: GoogleSoll | null, heute: string, wort = "übertragen"): string[] {
   if (!uebertragen) return [];
   const res: string[] = [];
-  if (soll.status !== uebertragen.status) res.push(`Status: ${STATUS_TEXT[soll.status]} (übertragen: ${STATUS_TEXT[uebertragen.status]})`);
+  if (soll.status !== uebertragen.status) res.push(`Status: ${STATUS_TEXT[soll.status]} (${wort}: ${STATUS_TEXT[uebertragen.status]})`);
   for (let t = 1; t <= 7; t++) {
     const a = soll.woche[String(t)] ?? [];
     const b = uebertragen.woche?.[String(t)] ?? [];
-    if (!gleich(a, b)) res.push(`${WOCHENTAG_LANG[t]}: ${periodenText(a)} (übertragen: ${periodenText(b)})`);
+    if (!gleich(a, b)) res.push(`${WOCHENTAG_LANG[t]}: ${periodenText(a)} (${wort}: ${periodenText(b)})`);
   }
   const zukunft = (l: GoogleSondertag[]) => new Map((l ?? []).filter((x) => x.datum >= heute).map((x) => [x.datum, x]));
   const neu = zukunft(soll.sondertage);
@@ -171,9 +171,9 @@ export function abgleichUnterschiede(soll: GoogleSoll, uebertragen: GoogleSoll |
     const n = neu.get(d);
     const a = alt.get(d);
     if (n && a && gleich(n.perioden, a.perioden)) continue;
-    if (n && !a) res.push(`Sondertag ${datumKurz(d)} neu: ${periodenText(n.perioden)}`);
-    else if (!n) res.push(`Sondertag ${datumKurz(d)} entfällt`);
-    else res.push(`Sondertag ${datumKurz(d)}: ${periodenText(n!.perioden)} (übertragen: ${periodenText(a!.perioden)})`);
+    if (n && !a) res.push(`Sondertag ${datumKurz(d)}: ${periodenText(n.perioden)} (${wort}: kein Sondertag)`);
+    else if (!n) res.push(`Sondertag ${datumKurz(d)} entfällt (${wort}: ${periodenText(a!.perioden)})`);
+    else res.push(`Sondertag ${datumKurz(d)}: ${periodenText(n!.perioden)} (${wort}: ${periodenText(a!.perioden)})`);
   }
   return res;
 }
@@ -187,4 +187,109 @@ export function sollAlsText(name: string, soll: GoogleSoll): string {
     for (const s of soll.sondertage) z.push(`${datumKurz(s.datum)}${s.datum.slice(0, 4)} ${WOCHENTAG_LANG[wochentagVon(s.datum)]}: ${periodenText(s.perioden)}`);
   }
   return z.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Umrechnung App <-> Google Business Information API (v1, Location)
+// ---------------------------------------------------------------------------
+const GOOGLE_TAG = ["", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+type GZeit = { hours?: number; minutes?: number };
+type GDatum = { year: number; month: number; day: number };
+export interface GoogleLocation {
+  name: string; // "locations/123"
+  title?: string;
+  storefrontAddress?: { postalCode?: string; locality?: string; addressLines?: string[] };
+  regularHours?: { periods?: { openDay: string; openTime?: GZeit; closeDay: string; closeTime?: GZeit }[] };
+  specialHours?: { specialHourPeriods?: { startDate: GDatum; endDate?: GDatum; openTime?: GZeit; closeTime?: GZeit; closed?: boolean }[] };
+  openInfo?: { status?: string };
+}
+
+const zuGZeit = (t: string): GZeit => {
+  const [h, m] = t.split(":").map(Number);
+  return m ? { hours: h, minutes: m } : { hours: h };
+};
+const ausGZeit = (z: GZeit | undefined): string => `${String(z?.hours ?? 0).padStart(2, "0")}:${String(z?.minutes ?? 0).padStart(2, "0")}`;
+const zuGDatum = (d: string): GDatum => {
+  const [year, month, day] = d.split("-").map(Number);
+  return { year, month, day };
+};
+const ausGDatum = (d: GDatum): string => `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
+
+function zusammenfassen(p: GooglePeriode[]): GooglePeriode[] {
+  const res: GooglePeriode[] = [];
+  for (const x of [...p].sort((a, b) => a.von.localeCompare(b.von))) {
+    const letzte = res[res.length - 1];
+    if (letzte && letzte.bis === x.von) letzte.bis = x.bis;
+    else res.push({ ...x });
+  }
+  return res;
+}
+
+// Soll -> Felder für locations.patch (updateMask "regularHours,specialHours").
+// Nur Sondertage ab heute (Google ersetzt die ganze Liste).
+export function sollZuGoogle(soll: GoogleSoll, heute: string) {
+  const periods = [];
+  for (let t = 1; t <= 7; t++)
+    for (const p of soll.woche[String(t)] ?? [])
+      periods.push({ openDay: GOOGLE_TAG[t], openTime: zuGZeit(p.von), closeDay: GOOGLE_TAG[t], closeTime: zuGZeit(p.bis) });
+  const specialHourPeriods = [];
+  for (const s of soll.sondertage.filter((x) => x.datum >= heute)) {
+    if (s.perioden.length === 0) specialHourPeriods.push({ startDate: zuGDatum(s.datum), endDate: zuGDatum(s.datum), closed: true });
+    else
+      for (const p of s.perioden)
+        specialHourPeriods.push({ startDate: zuGDatum(s.datum), endDate: zuGDatum(s.datum), openTime: zuGZeit(p.von), closeTime: zuGZeit(p.bis) });
+  }
+  return { regularHours: { periods }, specialHours: { specialHourPeriods } };
+}
+
+// Google-Standort -> gleiche Form wie das Soll (für den Vergleich mit
+// abgleichUnterschiede). Status außer OPEN zählt als geschlossen.
+export function googleZuSoll(loc: GoogleLocation, heute: string): GoogleSoll {
+  const woche: Record<string, GooglePeriode[]> = {};
+  for (let t = 1; t <= 7; t++) {
+    const p = (loc.regularHours?.periods ?? [])
+      .filter((x) => x.openDay === GOOGLE_TAG[t])
+      .map((x) => ({ von: ausGZeit(x.openTime), bis: ausGZeit(x.closeTime) }));
+    woche[String(t)] = zusammenfassen(p);
+  }
+  const tage = new Map<string, { perioden: GooglePeriode[]; zu: boolean }>();
+  for (const s of loc.specialHours?.specialHourPeriods ?? []) {
+    const d = ausGDatum(s.startDate);
+    if (d < heute) continue;
+    const e = tage.get(d) ?? { perioden: [], zu: false };
+    if (s.closed) e.zu = true;
+    else e.perioden.push({ von: ausGZeit(s.openTime), bis: ausGZeit(s.closeTime) });
+    tage.set(d, e);
+  }
+  const sondertage: GoogleSondertag[] = [...tage.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([datum, e]) => ({ datum, perioden: e.zu ? [] : zusammenfassen(e.perioden), grund: "" }));
+  return { status: loc.openInfo?.status === "OPEN" ? "OPEN" : "CLOSED_TEMPORARILY", woche, sondertage };
+}
+
+export const googleStandortId = (name: string) => name.replace(/^.*locations\//, "");
+
+// Vorschlag Stand <-> Google-Standort: Stand-Name im Titel oder in der
+// Adresse; bei mehreren Treffern entscheidet die PLZ aus der Stand-Adresse.
+export interface GoogleStandortKurz {
+  id: string;
+  titel: string;
+  adresse: string;
+  plz: string | null;
+}
+export function standortVorschlag<T extends GoogleStandortKurz>(stand: { name: string; adresse: string | null }, standorte: T[]): T | null {
+  const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^a-z0-9]+/g, " ").trim();
+  const n = norm(stand.name);
+  if (!n) return null;
+  const treffer = standorte.filter((l) => ` ${norm(l.titel)} ${norm(l.adresse)} `.includes(` ${n} `) || norm(l.titel).includes(n));
+  if (treffer.length === 1) return treffer[0];
+  // "Bad Kreuznach" vs. "Bad Kreuznach Forum": Titel, der genau auf den Namen endet
+  const genau = treffer.filter((l) => norm(l.titel).endsWith(` ${n}`) || norm(l.titel) === n);
+  if (genau.length === 1) return genau[0];
+  const plz = stand.adresse?.match(/\b\d{5}\b/)?.[0];
+  if (plz) {
+    const t = (treffer.length ? treffer : standorte).filter((l) => l.plz === plz);
+    if (t.length === 1) return t[0];
+  }
+  return null;
 }
