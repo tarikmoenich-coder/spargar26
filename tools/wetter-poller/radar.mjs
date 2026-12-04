@@ -210,7 +210,12 @@ if (gleicherRahmen && alt.referenz === referenz && alt.bilder?.every((b) => b.pf
 
 const ordner = `r/${referenz.replace(/[-:]/g, "")}`;
 const start = Date.now();
+// Gleiche Messung wie beim letzten Lauf: vorhandene Bilder behalten, nur die
+// fehlenden nachladen (schont den DWD-Server).
+const gleicheMessung = gleicherRahmen && alt.referenz === referenz;
 const bilder = await mitHoechstens(zeiten, 4, async (zeit, i) => {
+  const schonDa = gleicheMessung ? alt.bilder?.find((b) => b.zeit === zeit && b.pfad) : null;
+  if (schonDa) return { zeit, pfad: schonDa.pfad };
   for (let versuch = 1; versuch <= 3; versuch++) {
     if (versuch > 1) await new Promise((r) => setTimeout(r, 2000 * versuch));
     try {
@@ -232,7 +237,8 @@ const bilder = await mitHoechstens(zeiten, 4, async (zeit, i) => {
   return { zeit, pfad: frueher?.pfad ?? null };
 });
 const anzahl = bilder.filter((b) => b.pfad).length;
-console.log(`Radar ${referenz}: ${anzahl}/${SCHRITTE} Bilder in ${Math.round((Date.now() - start) / 1000)} s`);
+const nachgeladen = gleicheMessung ? ` (${anzahl - (alt.bilder?.filter((b) => b.pfad).length ?? 0)} nachgeladen)` : "";
+console.log(`Radar ${referenz}: ${anzahl}/${SCHRITTE} Bilder${nachgeladen} in ${Math.round((Date.now() - start) / 1000)} s`);
 
 if (!supa) {
   console.log(JSON.stringify({ rahmen, bilder }, null, 1));
@@ -240,7 +246,7 @@ if (!supa) {
 }
 
 // Neuer Stand nur, wenn er mindestens so gut ist wie der alte für dieselbe Messung
-if (anzahl === 0 || (gleicherRahmen && alt.referenz === referenz && anzahl <= (alt.bilder?.filter((b) => b.pfad).length ?? 0))) {
+if (anzahl === 0 || (gleicheMessung && anzahl <= (alt.bilder?.filter((b) => b.pfad).length ?? 0))) {
   console.log("Puffer bleibt unverändert.");
 } else {
   const index = { version: 1, erstellt: new Date().toISOString(), referenz, rahmen, px: PX, jetzt_index: JETZT_INDEX, bilder };
