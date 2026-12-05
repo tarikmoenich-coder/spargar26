@@ -22,6 +22,7 @@ import { grundplanAm } from "@/lib/tagesplan";
 import { saisonVon } from "@/lib/tagesplanLaden";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { springerLaden } from "@/lib/vtSpringer";
+import { standbildUrls } from "@/lib/standbild";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, planungsSaison, tourTitel, tourZusatz } from "@/lib/vertrieb";
 import { sucheNormal } from "@/lib/suche";
 import { hofHolen, kmText, minutenText, routenSchluessel, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
@@ -78,6 +79,8 @@ export default function VertriebKartePage() {
   const [zeiten, setZeiten] = useState<VtStandZeit[]>([]);
   const [grundplan, setGrundplan] = useState<VtGrundplan[]>([]);
   // Paket 6: Foto der stehenden Hütte je Stand (signierter Link) + Datum
+  // Standbild (Nutzer 2026-12-05): groß in der Info beim Überfahren
+  const [standBild, setStandBild] = useState<Map<string, string>>(new Map());
   const [huetteFoto, setHuetteFoto] = useState<Map<number, { url: string | null; am: string }>>(new Map());
   const [namen, setNamen] = useState<Map<string, string>>(new Map());
   const [tourenAn, setTourenAn] = useState(false);
@@ -108,6 +111,7 @@ export default function VertriebKartePage() {
     const err = st.error ?? t.error ?? ts.error ?? z.error ?? g.error ?? gw.error;
     setFehler(err ? err.message : null);
     setStaende((st.data as VtStand[]) ?? []);
+    setStandBild(await standbildUrls(sb, ((st.data as VtStand[]) ?? []).map((x) => x.bild_pfad)));
     setTouren((t.data as VtTour[]) ?? []);
     setTourStaende((ts.data as VtTourStand[]) ?? []);
     setZeiten(z.data);
@@ -297,6 +301,9 @@ export default function VertriebKartePage() {
       if (!st) return "";
       const z = zeitenJeStand.get(standId) ?? [];
       const zeilen: string[] = [];
+      const bild = st.bild_pfad ? standBild.get(st.bild_pfad) : null;
+      if (bild && /^https:\/\//.test(bild))
+        zeilen.push(`<img src="${esc(bild)}" alt="" style="display:block;width:240px;height:150px;object-fit:cover;border-radius:4px;margin-bottom:6px">`);
       zeilen.push(`<div style="font-weight:600">${st.nummer} ${esc(st.name)}${st.aktiv ? "" : " (inaktiv)"}</div>`);
       if (st.adresse) zeilen.push(`<div style="color:#666">${esc(st.adresse)}</div>`);
       zeilen.push(`<div style="margin-top:4px">Geöffnet: ${esc(oeffnungText(z))}</div>`);
@@ -340,7 +347,7 @@ export default function VertriebKartePage() {
       }
       return `<div style="font:400 12px/1.45 system-ui">${zeilen.join("")}</div>`;
     },
-    [standById, zeitenJeStand, tourVonStand, touren, eintraegeVon, grundplanJeStand, namen, saison, huetteFoto]
+    [standById, zeitenJeStand, tourVonStand, touren, eintraegeVon, grundplanJeStand, namen, saison, huetteFoto, standBild]
   );
 
   const auswahl = staende.find((s) => s.id === auswahlId) ?? null;

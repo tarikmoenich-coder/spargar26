@@ -2637,6 +2637,11 @@ export interface VtStand {
   kontroll_tage?: number | null;
   // Unternehmensprofil-ID des Google-Standorts (Migration 2026-12-04), leer = nicht zugeordnet
   google_id?: string | null;
+  // Standbild (Migration 2026-12-05e): Kopie im Bucket vertrieb-fotos
+  bild_pfad?: string | null;
+  bild_quelle?: "google" | "upload" | null;
+  bild_google_name?: string | null;
+  bild_am?: string | null;
 }
 
 // Zeile vorhanden = an diesem Halbtag geöffnet. wochentag ISO 1=Mo..7=So.

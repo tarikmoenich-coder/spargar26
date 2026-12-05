@@ -15,6 +15,7 @@ import { datumPlusTageIso, heuteLokalIso } from "@/lib/datum";
 import { tourTitel, zeitKurz } from "@/lib/vertrieb";
 import { datumKurz, kalenderwoche, montagVon, tagesplanBerechnen, type TagesFeld, type Tagesplan, grundplanAm } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
+import { standbildUrls } from "@/lib/standbild";
 
 const TAGNAME = ["", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 
@@ -29,12 +30,15 @@ function Wochenzettel() {
   const montag = montagVon(params.get("montag") || heuteLokalIso());
   const [d, setD] = useState<TagesplanDaten | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
+  // Standbilder (Nutzer 2026-12-05): neue Verkäufer erkennen ihren Stand
+  const [bilder, setBilder] = useState<Map<string, string>>(new Map());
   const tage = useMemo(() => Array.from({ length: 7 }, (_, i) => datumPlusTageIso(montag, i)), [montag]);
 
   const load = useCallback(async () => {
     const daten = await tagesplanDatenLaden(getSupabaseClient(), montag, datumPlusTageIso(montag, 6));
     setD(daten);
     setFehler(daten.fehler);
+    setBilder(await standbildUrls(getSupabaseClient(), daten.staende.map((s) => s.bild_pfad)));
   }, [montag]);
   useEffect(() => {
     load();
@@ -83,6 +87,10 @@ function Wochenzettel() {
 
   const abwesendAm = (datum: string) => d?.abwesenheiten.find((a) => a.employee_id === emp && a.von <= datum && a.bis >= datum) ?? null;
   const tageMitArbeit = plaene.filter((tp) => einsaetze(tp).length > 0).length;
+  // Stände der Woche mit Bild (jeder nur einmal)
+  const standBilder = [...new Set(plaene.flatMap((tp) => einsaetze(tp).map((e) => e.standId)))]
+    .map((id) => standById.get(id))
+    .filter((s): s is NonNullable<typeof s> => !!s && !!s.bild_pfad && bilder.has(s.bild_pfad!));
 
   return (
     <div className="flex flex-col gap-3">
@@ -118,6 +126,20 @@ function Wochenzettel() {
               </div>
             </div>
           </div>
+
+          {standBilder.length > 0 && (
+            <div className="flex flex-wrap gap-3 break-inside-avoid">
+              {standBilder.map((s) => (
+                <figure key={s.id} className="w-[58mm]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={bilder.get(s.bild_pfad!)} alt="" className="h-[38mm] w-full rounded object-cover" />
+                  <figcaption className="mt-0.5 text-sm font-bold leading-tight">
+                    Stand {s.nummer} · {s.name}
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          )}
 
           <div className="flex flex-col">
             {plaene.map((tp) => {

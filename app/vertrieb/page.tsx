@@ -10,7 +10,9 @@
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Store } from "lucide-react";
+import { ImageIcon, Store } from "lucide-react";
+import StandBildDialog from "@/components/StandBildDialog";
+import { standbildUrls } from "@/lib/standbild";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { useProfile } from "@/lib/useProfile";
@@ -163,6 +165,9 @@ export default function VertriebStaendePage() {
 
   // Bearbeiten: null = zu, "neu" = Neuanlage, sonst id
   const [bearbeite, setBearbeite] = useState<number | "neu" | null>(null);
+  // Standbild (Nutzer 2026-12-05)
+  const [bildUrls, setBildUrls] = useState<Map<string, string>>(new Map());
+  const [bildFuer, setBildFuer] = useState<VtStand | null>(null);
   const [form, setForm] = useState<StandForm>(leereForm(1));
   const [speichert, setSpeichert] = useState(false);
   const [alleAusladen, setAlleAusladen] = useState("15");
@@ -202,6 +207,7 @@ export default function VertriebStaendePage() {
     const err = s.error ?? z.error ?? t.error ?? ts.error;
     setFehler(err ? err.message : null);
     setStaende((s.data as VtStand[]) ?? []);
+    setBildUrls(await standbildUrls(sb, ((s.data as VtStand[]) ?? []).map((x) => x.bild_pfad)));
     setZeiten((z.data as VtStandZeit[]) ?? []);
     setTouren((t.data as VtTour[]) ?? []);
     setTourStaende((ts.data as VtTourStand[]) ?? []);
@@ -757,8 +763,30 @@ export default function VertriebStaendePage() {
                     <tr className={s.aktiv ? "" : "opacity-50"}>
                       <td className="font-medium">{s.nummer}</td>
                       <td>
-                        <div>{s.name}</div>
-                        {s.adresse && <div className="text-xs text-neutral-500">{s.adresse}</div>}
+                        <div className="flex items-center gap-2">
+                          {(() => {
+                            const url = s.bild_pfad ? bildUrls.get(s.bild_pfad) : null;
+                            const inhalt = url ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={url} alt="" className="h-9 w-12 rounded object-cover" />
+                            ) : (
+                              <span className="flex h-9 w-12 items-center justify-center rounded border border-dashed border-linie text-neutral-300">
+                                <ImageIcon className="h-4 w-4" />
+                              </span>
+                            );
+                            return darfPflegen ? (
+                              <button className="shrink-0" onClick={() => setBildFuer(s)} title={url ? "Standbild ändern" : "Standbild aus Google wählen"}>
+                                {inhalt}
+                              </button>
+                            ) : url ? (
+                              <span className="shrink-0">{inhalt}</span>
+                            ) : null;
+                          })()}
+                          <div>
+                            <div>{s.name}</div>
+                            {s.adresse && <div className="text-xs text-neutral-500">{s.adresse}</div>}
+                          </div>
+                        </div>
                       </td>
                       <td className="whitespace-nowrap">{tourZelle("MO_SA")}</td>
                       <td className="whitespace-nowrap">{tourZelle("SO")}</td>
@@ -820,6 +848,14 @@ export default function VertriebStaendePage() {
             </tbody>
           </table>
         </div>
+      )}
+      {bildFuer && (
+        <StandBildDialog
+          stand={bildFuer}
+          aktuellUrl={bildFuer.bild_pfad ? bildUrls.get(bildFuer.bild_pfad) ?? null : null}
+          onSchliessen={() => setBildFuer(null)}
+          onGeaendert={load}
+        />
       )}
     </div>
   );
