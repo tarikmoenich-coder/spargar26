@@ -45,7 +45,7 @@ const KATEGORIE: Record<string, string> = {
 function freundlich(e: unknown): string {
   const m = (e as Error).message ?? String(e);
   if (/has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(m))
-    return "Die Foto-Schnittstelle („Google My Business API“) ist im Google-Cloud-Projekt noch nicht eingeschaltet. Bitte in der Google-Cloud-Konsole unter „APIs & Dienste → Bibliothek“ die „Google My Business API“ aktivieren und es nach ein paar Minuten erneut versuchen.";
+    return `Die Foto-Schnittstelle („Google My Business API“) ist im Google-Cloud-Projekt noch nicht eingeschaltet. Bitte in der Google-Cloud-Konsole aktivieren und es nach ein paar Minuten erneut versuchen. — Original-Meldung von Google: ${m.slice(0, 500)}`;
   return m.slice(0, 400);
 }
 
