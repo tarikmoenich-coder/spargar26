@@ -165,15 +165,33 @@ export function tafelBerechnen(d: HalleDaten, jetzt: Date): Tafel {
   function zeileBerechnen(t: TagesTour): TafelZeile {
     const fh = t.halte.find((h) => h.fahrerStand) ?? null;
     const abfahrtMin = minutenAus(t.abfahrt);
+    // Nur Abweichungen vom Grundplan (Nutzer 2026-12-05): Vertretung,
+    // Ausfall, Stand heute zu, Fahrzeugwechsel, andere Abfahrt - nichts,
+    // was schon im Grundplan so steht (z. B. dauerhaft unbesetzt).
     const hinweise: TafelZeile["hinweise"] = [];
-    if (t.abfahrtGeaendert || t.fahrzeugGeaendert) hinweise.push({ art: "anders", text: "HEUTE ANDERS" });
-    if (!t.fahrer) hinweise.push({ art: "fehler", text: fh ? "Fahrer fehlt" : "kein Fahrer-Stand" });
-    for (const h of t.halte)
-      for (const f of [h.vm, h.nm]) {
-        if (!f.offen || f.zu) continue;
-        if (!f.emp) hinweise.push({ art: "fehler", text: `${h.stand.name} ${f.halbtag === "VM" ? "vormittags" : "nachmittags"} unbesetzt` });
-        else if (f.abwesend) hinweise.push({ art: "fehler", text: `${wer(f.emp)} ist abwesend (${h.stand.name})` });
+    if (t.fahrzeugGeaendert) {
+      const vorher = d.fahrzeuge.find((f) => f.id === t.tour.fahrzeug_id) ?? null;
+      hinweise.push({ art: "anders", text: `Fahrzeug heute ${t.fahrzeug?.bezeichnung ?? "keins"}${vorher ? ` statt ${vorher.bezeichnung}` : ""}` });
+    }
+    if (t.abfahrtGeaendert) hinweise.push({ art: "anders", text: `Abfahrt heute ${zeitKurz(t.abfahrt) ?? "offen"}${t.tour.abfahrt ? ` statt ${zeitKurz(t.tour.abfahrt)}` : ""}` });
+    for (const h of t.halte) {
+      const je = (f: TagesTour["halte"][number]["vm"]): string | null => {
+        if (f.zu) return f.grundEmp || f.offen ? `${h.stand.name} heute geschlossen` : null;
+        if (f.aenderung && f.emp !== f.grundEmp) {
+          if (!f.emp) return f.grundEmp ? `${h.stand.name}: ${wer(f.grundEmp)} fällt aus` : null;
+          return f.grundEmp ? `${h.stand.name}: ${wer(f.emp)} statt ${wer(f.grundEmp)}` : `${h.stand.name}: heute ${wer(f.emp)}`;
+        }
+        if (f.emp && f.abwesend) return `${h.stand.name}: ${wer(f.emp)} fällt aus`;
+        return null;
+      };
+      const vm = h.vm.offen || h.vm.zu ? je(h.vm) : null;
+      const nm = h.nm.offen || h.nm.zu ? je(h.nm) : null;
+      if (vm && vm === nm) hinweise.push({ art: "anders", text: vm });
+      else {
+        if (vm) hinweise.push({ art: "anders", text: h.nm.offen ? `${vm} (vorm.)` : vm });
+        if (nm) hinweise.push({ art: "anders", text: h.vm.offen ? `${nm} (nachm.)` : nm });
       }
+    }
     const fahrerGeaendert = !!fh && (!!fh.vm.aenderung || (!fh.vm.offen && !!fh.nm.aenderung));
 
     // --- GPS-Status ------------------------------------------------------

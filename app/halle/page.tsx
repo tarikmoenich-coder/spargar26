@@ -266,8 +266,8 @@ function TourenSeite({ zeilen, leer }: { zeilen: TafelZeile[]; leer: boolean }) 
               </div>
             </td>
             <td className={`border-0 truncate py-[0.35em] pr-[0.5em] text-[1.2em] font-semibold ${z.fahrzeugGeaendert ? "text-orange-400" : ""}`}>{z.fahrzeug}</td>
-            <td className={`border-0 truncate py-[0.35em] pr-[0.5em] text-[1.3em] font-bold ${!z.fahrer ? "text-beere-400" : z.fahrerGeaendert ? "text-orange-400" : ""}`}>
-              {z.fahrer ?? "fehlt"}
+            <td className={`border-0 truncate py-[0.35em] pr-[0.5em] text-[1.3em] font-bold ${!z.fahrer ? "text-neutral-500" : z.fahrerGeaendert ? "text-orange-400" : ""}`}>
+              {z.fahrer ?? "—"}
             </td>
             <td className="border-0 rounded-r-md py-[0.35em] pr-[0.5em]">
               <div className={`flex items-center gap-[0.4em] text-[1.3em] font-bold ${STATUS_FARBE[z.status.art]}`}>
@@ -276,7 +276,7 @@ function TourenSeite({ zeilen, leer }: { zeilen: TafelZeile[]; leer: boolean }) 
               </div>
               {z.status.gpsAlt && <div className="text-[0.8em] text-neutral-500">GPS-Stand {z.status.gpsAlt}</div>}
               <div className="mt-[0.2em] flex flex-wrap gap-[0.3em]">
-                {z.hinweise.slice(0, 3).map((h, i) => (
+                {z.hinweise.slice(0, 4).map((h, i) => (
                   <span
                     key={i}
                     className={`rounded px-[0.4em] text-[0.8em] font-bold ${h.art === "fehler" ? "bg-beere-700 text-white" : h.art === "anders" ? "bg-orange-500 text-white" : "bg-neutral-700"}`}
@@ -284,7 +284,7 @@ function TourenSeite({ zeilen, leer }: { zeilen: TafelZeile[]; leer: boolean }) 
                     {h.text}
                   </span>
                 ))}
-                {z.hinweise.length > 3 && <span className="text-[0.8em] text-neutral-400">+{z.hinweise.length - 3}</span>}
+                {z.hinweise.length > 4 && <span className="text-[0.8em] text-neutral-400">+{z.hinweise.length - 4}</span>}
               </div>
             </td>
           </tr>
