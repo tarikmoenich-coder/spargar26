@@ -74,6 +74,20 @@ export function tourTitel(t: { nummer: number; name: string | null }, fahrerStan
   return `Tour ${t.nummer}${z ? ` – ${z}` : ""}`;
 }
 
+// Führerschein (Nutzer 2026-12-05): Nachweis ist die Führerschein-Kopie in
+// der Personalakte. Der Haken employees.fuehrerschein_b ist nur eine
+// Planungsangabe, bis die Kopie da ist.
+export type FuehrerscheinStatus = "kopie" | "angegeben" | null;
+export function fuehrerscheinStatus(
+  employeeId: string,
+  haken: boolean | null | undefined,
+  kopien: { employee_id: string; fuehrerschein_kategorien: string[] }[]
+): FuehrerscheinStatus {
+  if (kopien.some((f) => f.employee_id === employeeId && f.fuehrerschein_kategorien.length > 0)) return "kopie";
+  return haken ? "angegeben" : null;
+}
+export const FS_NUR_ANGEGEBEN = "Führerschein nur angegeben - Kopie fehlt in der Personalakte";
+
 // Saison, die gerade geplant wird: ab September die kommende.
 export function planungsSaison(heute = new Date()): number {
   return heute.getMonth() >= 8 ? heute.getFullYear() + 1 : heute.getFullYear();
@@ -135,11 +149,14 @@ export function planPruefen(opts: {
   touren: TourMitStaenden[];
   kann: (employeeId: string, wochentag: number, halbtag: VtHalbtag) => boolean | null;
   hatFuehrerschein: (employeeId: string) => boolean;
+  // nur Haken, keine Kopie: Hinweis (orange), Planung bleibt möglich
+  fuehrerscheinNurAngegeben?: (employeeId: string) => boolean;
   personName: (employeeId: string) => string;
   standName: (standId: number) => string;
 }): PlanHinweis[] {
   const { besetzung, zeiten, aktiveStandIds, touren, kann, hatFuehrerschein, personName, standName } = opts;
   const h: PlanHinweis[] = [];
+  const kopieFehltGemeldet = new Set<string>();
   const plan = new Map(besetzung.map((b) => [planKey(b.stand_id, b.wochentag, b.halbtag), b.employee_id]));
   const offen = new Set(zeiten.map((z) => planKey(z.stand_id, z.wochentag, z.halbtag)));
   const tagKurz = (t: number) => WOCHENTAGE.find((w) => w.nr === t)!.kurz;
@@ -193,6 +210,15 @@ export function planPruefen(opts: {
           h.push({ art: "fehler", text: `${wann}: am Fahrer-Stand ${standName(f.stand_id)} wechselt die Person - der Fahrer muss den ganzen Tag bleiben`, stand_id: f.stand_id, wochentag: tag });
         if (!hatFuehrerschein(f.employee_id))
           h.push({ art: "fehler", text: `${wann}: Fahrer ${personName(f.employee_id)} hat keinen Führerschein eingetragen`, stand_id: f.stand_id, wochentag: tag, employee_id: f.employee_id });
+        else if (opts.fuehrerscheinNurAngegeben?.(f.employee_id) && !kopieFehltGemeldet.has(`${t.id}|${f.employee_id}`)) {
+          kopieFehltGemeldet.add(`${t.id}|${f.employee_id}`);
+          h.push({
+            art: "warnung",
+            text: `Tour ${t.nummer}${t.tagesart === "SO" ? " (So)" : ""}: Fahrer ${personName(f.employee_id)} - Führerschein-Kopie fehlt (nur angegeben)`,
+            stand_id: f.stand_id,
+            employee_id: f.employee_id,
+          });
+        }
       }
     }
   }

@@ -12,6 +12,8 @@ export type SpringerPerson = {
   vorname: string;
   aktiv: boolean;
   fuehrerschein_b: boolean | null;
+  // Führerschein-Kopie in der Personalakte (Migration 2026-12-05d)
+  fuehrerschein_nachweis?: boolean;
   geschlecht: "M" | "F" | null;
   bereich: string;
 };
@@ -25,4 +27,10 @@ export async function springerLaden(sb: SupabaseClient): Promise<SpringerPerson[
 export function mitSpringern<T extends { id: string }>(vertrieb: T[], springer: T[]): T[] {
   const da = new Set(vertrieb.map((p) => p.id));
   return [...vertrieb, ...springer.filter((p) => !da.has(p.id))];
+}
+
+// Springer-Nachweise wie Führerschein-Kopien behandeln (die Kopien selbst
+// sind für den Vertrieb nicht lesbar - nur ja/nein aus vt_springer)
+export function springerKopien(springer: SpringerPerson[]): { employee_id: string; fuehrerschein_kategorien: string[]; hochgeladen_am: string }[] {
+  return springer.filter((s) => s.fuehrerschein_nachweis).map((s) => ({ employee_id: s.id, fuehrerschein_kategorien: ["B"], hochgeladen_am: "" }));
 }

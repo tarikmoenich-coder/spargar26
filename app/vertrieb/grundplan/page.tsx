@@ -44,6 +44,8 @@ import {
   farbeGeschlecht,
   fahrerStandId,
   tourTitel,
+  FS_NUR_ANGEGEBEN,
+  fuehrerscheinStatus,
   planKey,
   planPruefen,
   planungsSaison,
@@ -55,7 +57,7 @@ import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { grundplanAm, nochDabei, saisonText } from "@/lib/tagesplan";
 import { sucheNormal } from "@/lib/suche";
 import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
-import { mitSpringern, springerLaden } from "@/lib/vtSpringer";
+import { mitSpringern, springerKopien, springerLaden } from "@/lib/vtSpringer";
 
 type Person = { id: string; personal_nr: string; name: string; vorname: string; fuehrerschein_b: boolean | null; geschlecht: "M" | "F" | null; springer?: boolean };
 type Feld = { stand_id: number; wochentag: number; halbtag: VtHalbtag };
@@ -208,7 +210,7 @@ export default function VertriebGrundplanPage() {
     const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error ?? gw.error;
     setFehler(err ? err.message : null);
     setPersonen(mitSpringern<Person>(p, sp.map((x) => ({ ...x, springer: true }))));
-    setFsDoku(fs);
+    setFsDoku([...fs, ...springerKopien(sp)]);
     setPlanung((pl.data as VtVerkaeuferSaison[]) ?? []);
     setVerf((v.data as VtVerfuegbarkeit[]) ?? []);
     setStaende((s.data as VtStand[]) ?? []);
@@ -307,6 +309,23 @@ export default function VertriebGrundplanPage() {
       fsDoku.some((f) => f.employee_id === id && f.fuehrerschein_kategorien.length > 0),
     [personById, fsDoku]
   );
+  const fsNurAngegeben = useCallback(
+    (id: string) => fuehrerscheinStatus(id, personById.get(id)?.fuehrerschein_b, fsDoku) === "angegeben",
+    [personById, fsDoku]
+  );
+  // Auto-Symbol: voll = Kopie da, orange = nur angegeben
+  const fsSymbol = (id: string, cls: string) =>
+    hatFuehrerschein(id) ? (
+      fsNurAngegeben(id) ? (
+        <span title={FS_NUR_ANGEGEBEN} className="inline-flex shrink-0">
+          <Car className={`${cls} text-amber-600`} />
+        </span>
+      ) : (
+        <span title="Führerschein-Kopie liegt vor" className="inline-flex shrink-0">
+          <Car className={cls} />
+        </span>
+      )
+    ) : null;
   const verfMap = useMemo(() => new Map(verf.map((v) => [`${v.employee_id}|${v.wochentag}|${v.halbtag}`, v.kann])), [verf]);
   const kann = useCallback(
     (emp: string, tag: number, h: VtHalbtag) => verfMap.get(`${emp}|${tag}|${h}`) ?? null,
@@ -382,10 +401,11 @@ export default function VertriebGrundplanPage() {
         touren: tourenMit,
         kann,
         hatFuehrerschein,
+        fuehrerscheinNurAngegeben: fsNurAngegeben,
         personName,
         standName,
       }),
-    [plan, zeiten, staende, tourenMit, kann, hatFuehrerschein, personName, standName]
+    [plan, zeiten, staende, tourenMit, kann, hatFuehrerschein, fsNurAngegeben, personName, standName]
   );
   const istLuecke = (h: PlanHinweis) => h.art === "warnung" && h.text.endsWith("unbesetzt");
   // Nur echte Probleme färben Felder ein - eine Lücke ist (noch) kein Problem.
@@ -1015,7 +1035,7 @@ export default function VertriebGrundplanPage() {
         style={farbe(empId)}
         title={`${personName(empId)}${telefone.get(empId) ? ` · ${telefone.get(empId)}` : ""}`}
       >
-        {fs && <Car className="h-3 w-3 shrink-0" />}
+        {fs && fsSymbol(empId, "h-3 w-3")}
         <span className="truncate">{kurzName(empId)}</span>
       </span>
     );
@@ -1592,7 +1612,7 @@ export default function VertriebGrundplanPage() {
                             Springer
                           </span>
                         )}
-                        {hatFuehrerschein(p.id) && <Car className="h-3 w-3 shrink-0 text-neutral-500" />}
+                        {fsSymbol(p.id, "h-3 w-3 text-neutral-500")}
                         {telefone.get(p.id) && (
                           <a
                             href={`tel:${telefone.get(p.id)!.replace(/[^0-9+]/g, "")}`}
@@ -1779,7 +1799,7 @@ export default function VertriebGrundplanPage() {
                       <span className={`font-medium ${aktuell ? "underline" : ""}`}>
                         {p.vorname} {p.name}
                       </span>
-                      {hatFuehrerschein(p.id) && <Car className="ml-1 inline h-3 w-3 text-neutral-500" />}
+                      <span className="ml-1 inline-flex align-middle">{fsSymbol(p.id, "h-3 w-3 text-neutral-500")}</span>
                       <span className="block truncate text-neutral-500">
                         {auswahl.art === "zeile" ? `passt ${passt}/${g} · ` : ""}
                         {anz}

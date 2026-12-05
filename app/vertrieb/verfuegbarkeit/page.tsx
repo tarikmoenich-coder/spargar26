@@ -26,11 +26,11 @@ import type {
   VtVerfuegbarkeit,
   VtVerkaeuferSaison,
 } from "@/lib/types";
-import { HALBTAGE, WOCHENTAGE, planungsSaison } from "@/lib/vertrieb";
+import { HALBTAGE, WOCHENTAGE, planungsSaison, FS_NUR_ANGEGEBEN, fuehrerscheinStatus } from "@/lib/vertrieb";
 import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { datumPlusTageIso } from "@/lib/datum";
 import { vertretungenImZeitraum } from "@/lib/vertretung";
-import { mitSpringern, springerLaden } from "@/lib/vtSpringer";
+import { mitSpringern, springerKopien, springerLaden } from "@/lib/vtSpringer";
 
 type Person = {
   id: string;
@@ -94,7 +94,7 @@ export default function VertriebVerfuegbarkeitPage() {
     const err = pl.error ?? r.error ?? a.error ?? s.error ?? z.error;
     setFehler(err ? err.message : null);
     setPersonen(mitSpringern<Person>(p, sp.map((x) => ({ ...x, springer: true }))));
-    setFsDoku(fs);
+    setFsDoku([...fs, ...springerKopien(sp)]);
     setPlanung((pl.data as VtVerkaeuferSaison[]) ?? []);
     setRaster((r.data as VtVerfuegbarkeit[]) ?? []);
     setAbwesenheiten((a.data as VtAbwesenheit[]) ?? []);
@@ -124,8 +124,8 @@ export default function VertriebVerfuegbarkeitPage() {
     [planung, personById]
   );
 
-  const hatFuehrerschein = (p: Person) =>
-    !!p.fuehrerschein_b || fsDoku.some((f) => f.employee_id === p.id && f.fuehrerschein_kategorien.length > 0);
+  // Führerschein nur angegeben (Haken), Kopie fehlt noch in der Personalakte
+  const ohneKopie = useMemo(() => zeilen.filter(({ p }) => fuehrerscheinStatus(p.id, p.fuehrerschein_b, fsDoku) === "angegeben"), [zeilen, fsDoku]);
 
   // Bedarf je Halbtag = Anzahl aktiver Stände, die dann geöffnet sind.
   const bedarf = useMemo(() => {
@@ -397,6 +397,12 @@ export default function VertriebVerfuegbarkeitPage() {
         }
       />
       {fehler && <p className="text-sm text-beere-600">{fehler}</p>}
+      {ohneKopie.length > 0 && (
+        <p className="text-sm text-amber-800" title={ohneKopie.map(({ p }) => `${p.name}, ${p.vorname}`).join("\n")}>
+          {ohneKopie.length} {ohneKopie.length === 1 ? "Person hat" : "Personen haben"} den Führerschein nur angegeben - die Kopie fehlt noch in der
+          Personalakte.
+        </p>
+      )}
 
       {darfPflegen && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -455,7 +461,7 @@ export default function VertriebVerfuegbarkeitPage() {
               {zeilen.map(({ pl, p }) => {
                 const anzahl = SPALTEN.filter((s) => rasterMap.get(`${p.id}|${k(s.tag, s.halbtag)}`)?.kann).length;
                 const abwAnz = abwesenheiten.filter((a) => a.employee_id === p.id).length;
-                const fs = hatFuehrerschein(p);
+                const fsStatus = fuehrerscheinStatus(p.id, p.fuehrerschein_b, fsDoku);
                 return (
                   <tr key={pl.id}>
                     <td className="whitespace-nowrap">
@@ -472,16 +478,20 @@ export default function VertriebVerfuegbarkeitPage() {
                         </span>
                       )}
                     </td>
-                    <td className="text-center">
-                      {darfPflegen && !p.springer && !fsDoku.some((f) => f.employee_id === p.id) ? (
-                        <input
-                          type="checkbox"
-                          title="Führerschein Klasse B"
-                          checked={!!p.fuehrerschein_b}
-                          onChange={(e) => fuehrerscheinSetzen(p, e.target.checked)}
-                        />
-                      ) : fs ? (
-                        <span title="Führerschein vorhanden">✓</span>
+                    <td className="whitespace-nowrap text-center">
+                      {fsStatus === "kopie" ? (
+                        <span className="text-emerald-700" title="Führerschein-Kopie liegt in der Personalakte">
+                          ✓ Kopie
+                        </span>
+                      ) : darfPflegen && !p.springer ? (
+                        <label className="inline-flex items-center gap-1" title="Planungsangabe, bis die Führerschein-Kopie in der Personalakte ist">
+                          <input type="checkbox" checked={!!p.fuehrerschein_b} onChange={(e) => fuehrerscheinSetzen(p, e.target.checked)} />
+                          {fsStatus === "angegeben" && <span className="text-xs text-amber-700">angegeben</span>}
+                        </label>
+                      ) : fsStatus === "angegeben" ? (
+                        <span className="text-xs text-amber-700" title={FS_NUR_ANGEGEBEN}>
+                          angegeben
+                        </span>
                       ) : (
                         <span className="text-neutral-300">–</span>
                       )}

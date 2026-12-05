@@ -16,7 +16,7 @@ import { darf } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtHalbtag, VtStand } from "@/lib/types";
-import { HALBTAGE, farbeGeschlecht, fahrerStandId, planungsSaison, tourTitel, zeitKurz } from "@/lib/vertrieb";
+import { HALBTAGE, farbeGeschlecht, fahrerStandId, planungsSaison, tourTitel, zeitKurz, FS_NUR_ANGEGEBEN, fuehrerscheinStatus } from "@/lib/vertrieb";
 import { datumPlusTageIso, heuteLokalIso } from "@/lib/datum";
 import {
   datumKurz,
@@ -327,7 +327,14 @@ export default function VertriebWochePage() {
         style={farbeGeschlecht(p?.geschlecht)}
         title={`${personName(empId)}${d?.telefone.get(empId) ? ` · ${d.telefone.get(empId)}` : ""}`}
       >
-        {hatFs(empId) && <Car className="h-3 w-3 shrink-0" />}
+        {hatFs(empId) &&
+          (fuehrerscheinStatus(empId, personById.get(empId)?.fuehrerschein_b, d?.fsDoku ?? []) === "angegeben" ? (
+            <span title={FS_NUR_ANGEGEBEN} className="inline-flex shrink-0">
+              <Car className="h-3 w-3 text-amber-600" />
+            </span>
+          ) : (
+            <Car className="h-3 w-3 shrink-0" />
+          ))}
         <span className="truncate">{kurzName(empId)}</span>
       </span>
     );

@@ -20,7 +20,7 @@ import type {
 } from "@/lib/types";
 import { ladeAlleMitFehler, ladeAlleSeiten } from "@/lib/ladeAlle";
 import type { Fahrzeug } from "@/lib/tagesplan";
-import { mitSpringern, springerLaden } from "@/lib/vtSpringer";
+import { mitSpringern, springerKopien, springerLaden } from "@/lib/vtSpringer";
 
 export type VtPerson = {
   id: string;
@@ -86,7 +86,7 @@ export async function tagesplanDatenLaden(sb: SupabaseClient, von: string, bis: 
   const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error ?? fe.error ?? ae.error ?? tt.error ?? ab.error ?? dr.error ?? ss.error ?? gw.error;
   return {
     personen: mitSpringern(p, springer),
-    fsDoku: fs,
+    fsDoku: [...fs, ...springerKopien(springer)],
     planung: (pl.data as VtVerkaeuferSaison[]) ?? [],
     verf: (v.data as VtVerfuegbarkeit[]) ?? [],
     staende: (s.data as VtStand[]) ?? [],
