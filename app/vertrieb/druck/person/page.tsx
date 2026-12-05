@@ -12,7 +12,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Printer } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { datumPlusTageIso, heuteLokalIso } from "@/lib/datum";
-import { zeitKurz } from "@/lib/vertrieb";
+import { tourTitel, zeitKurz } from "@/lib/vertrieb";
 import { datumKurz, kalenderwoche, montagVon, tagesplanBerechnen, type TagesFeld, type Tagesplan, grundplanAm } from "@/lib/tagesplan";
 import { saisonVon, tagesplanDatenLaden, type TagesplanDaten } from "@/lib/tagesplanLaden";
 
@@ -157,7 +157,7 @@ function Wochenzettel() {
                           {st?.adresse && <div className="text-sm text-neutral-700">{st.adresse}</div>}
                           {tour ? (
                             <div className="text-sm">
-                              <b>Tour {tour.tour.nummer}</b>
+                              <b>{tourTitel(tour.tour, tour.halte.find((h) => h.fahrerStand)?.stand.name)}</b>
                               {tour.abfahrt && (
                                 <>
                                   {" · "}Abfahrt Hof <b>{zeitKurz(tour.abfahrt)}</b>

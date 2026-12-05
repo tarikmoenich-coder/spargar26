@@ -24,8 +24,10 @@ import { datumKurz } from "@/lib/tagesplan";
 import {
   HALBTAGE,
   WOCHENTAGE,
+  fahrerStandId,
   koordinatenLesen,
   planungsSaison,
+  tourTitel,
   zeitInput,
   zeitKurz,
 } from "@/lib/vertrieb";
@@ -267,9 +269,11 @@ export default function VertriebStaendePage() {
       const ts = tourStaende.find((x) => x.stand_id === standId && x.tagesart === tagesart);
       if (!ts) return null;
       const t = touren.find((x) => x.id === ts.tour_id);
-      return t ? { tour: t, pos: ts.reihenfolge, nurWare: ts.nur_ware } : null;
+      if (!t) return null;
+      const fs = fahrerStandId(tourStaende.filter((x) => x.tour_id === t.id));
+      return { tour: t, pos: ts.reihenfolge, nurWare: ts.nur_ware, fahrerStand: fs != null ? staende.find((s) => s.id === fs)?.name ?? null : null };
     },
-    [tourStaende, touren]
+    [tourStaende, touren, staende]
   );
 
   const sichtbar = useMemo(() => {
@@ -740,7 +744,7 @@ export default function VertriebStaendePage() {
                   const t = tourVon(s.id, ta);
                   return t ? (
                     <span>
-                      Tour {t.tour.nummer}
+                      <span title={tourTitel(t.tour, t.fahrerStand)}>Tour {t.tour.nummer}</span>
                       <span className="text-neutral-500"> · {t.pos}.</span>
                       {t.nurWare && <span className="badge-neutral ml-1">nur Ware</span>}
                     </span>

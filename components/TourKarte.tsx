@@ -47,11 +47,17 @@ export default function TourKarte({
     );
   };
 
+  // Tourname = Fahrer-Stand (Nutzer 2026-12-05)
+  const fahrerStandName = t.halte.find((h) => h.fahrerStand)?.stand.name ?? null;
+
   return (
     <div className="break-inside-avoid overflow-hidden rounded-lg border-2 border-emerald-900">
       <div className="flex items-baseline justify-between gap-2 bg-emerald-900 px-2 py-1 text-white">
-        <span className={`font-black tracking-wide ${gross ? "text-3xl" : "text-2xl"}`}>TOUR {t.tour.nummer}</span>
-        {t.tour.name && <span className="truncate text-sm opacity-90">{t.tour.name}</span>}
+        <span className={`min-w-0 truncate font-black tracking-wide ${gross ? "text-3xl" : "text-2xl"}`}>
+          TOUR {t.tour.nummer}
+          {fahrerStandName && <span className="uppercase"> – {fahrerStandName}</span>}
+        </span>
+        {t.tour.name && t.tour.name !== fahrerStandName && <span className="shrink-0 truncate text-sm opacity-90">{t.tour.name}</span>}
       </div>
       <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-emerald-900/30 bg-emerald-50 px-2 py-1 ${txt}`}>
         <span className={`flex items-center gap-1 font-black ${gross ? "text-2xl" : "text-xl"} ${aenderung?.fahrzeugVorher !== undefined ? "rounded bg-orange-100 px-1" : ""}`}>

@@ -16,7 +16,7 @@ import { darf } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtHalbtag, VtStand } from "@/lib/types";
-import { HALBTAGE, farbeGeschlecht, fahrerStandId, planungsSaison, zeitKurz } from "@/lib/vertrieb";
+import { HALBTAGE, farbeGeschlecht, fahrerStandId, planungsSaison, tourTitel, zeitKurz } from "@/lib/vertrieb";
 import { datumPlusTageIso, heuteLokalIso } from "@/lib/datum";
 import {
   datumKurz,
@@ -154,7 +154,8 @@ export default function VertriebWochePage() {
         .filter((s): s is VtStand => !!s);
       liste.forEach((s) => vergeben.add(s.id));
       const f = liste.filter(sichtbar);
-      if (f.length) res.push({ key: `t${t.id}`, titel: `Tour ${t.nummer}${t.name ? ` · ${t.name}` : ""}`, staende: f });
+      const fs = fahrerStandId(d.tourStaende.filter((x) => x.tour_id === t.id));
+      if (f.length) res.push({ key: `t${t.id}`, titel: tourTitel(t, fs != null ? standById.get(fs)?.name : null), staende: f });
     }
     const rest = d.staende.filter((s) => !vergeben.has(s.id) && sichtbar(s));
     if (rest.length) res.push({ key: "ohne", titel: "Ohne Tour (Mo–Sa)", staende: rest });

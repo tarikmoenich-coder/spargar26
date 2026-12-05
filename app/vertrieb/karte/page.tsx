@@ -21,7 +21,7 @@ import type { VtGrundplan, VtGrundplanWechsel, VtStand, VtStandZeit, VtTagesart,
 import { grundplanAm } from "@/lib/tagesplan";
 import { saisonVon } from "@/lib/tagesplanLaden";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
-import { TAGESARTEN, WOCHENTAGE, fahrerStandId, planungsSaison } from "@/lib/vertrieb";
+import { TAGESARTEN, WOCHENTAGE, fahrerStandId, planungsSaison, tourTitel, tourZusatz } from "@/lib/vertrieb";
 import { sucheNormal } from "@/lib/suche";
 import { hofHolen, kmText, minutenText, routenSchluessel, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
 
@@ -305,7 +305,8 @@ export default function VertriebKartePage() {
           const liste = eintraegeVon(ts.tour_id);
           const rolle =
             fahrerStandId(liste) === standId ? "Fahrer" : ts.nur_ware ? "nur Ware" : "fährt mit";
-          text = `Tour ${t?.nummer ?? "?"}${t?.name ? ` ${esc(t.name)}` : ""} · Platz ${ts.reihenfolge}/${liste.length} · ${rolle}`;
+          const fs = fahrerStandId(liste);
+          text = `${esc(t ? tourTitel(t, fs != null ? standById.get(fs)?.name : null) : "Tour ?")} · Platz ${ts.reihenfolge}/${liste.length} · ${rolle}`;
         } else {
           text = offen ? '<span style="color:#b45309">keine Tour</span>' : '<span style="color:#999">geschlossen</span>';
         }
@@ -570,7 +571,11 @@ export default function VertriebKartePage() {
                           <span className="h-1.5 w-5 shrink-0 rounded" style={{ background: tourFarbe.get(t.id) }} />
                           <span className="flex-1">
                             Tour {t.nummer}
-                            {t.name && <span className="text-neutral-500"> · {t.name}</span>}
+                            {(() => {
+                              const fs = fahrerStandId(eintraegeVon(t.id));
+                              const z = tourZusatz(t.name, fs != null ? standById.get(fs)?.name : null);
+                              return z && <span className="text-neutral-500"> – {z}</span>;
+                            })()}
                           </span>
                           {(() => {
                             const r = routeVon(t.id);

@@ -43,6 +43,7 @@ import {
   WOCHENTAGE,
   farbeGeschlecht,
   fahrerStandId,
+  tourTitel,
   planKey,
   planPruefen,
   planungsSaison,
@@ -455,9 +456,11 @@ export default function VertriebGrundplanPage() {
         .filter((s): s is VtStand => !!s && (s.aktiv || geplant.has(s.id)));
       alle.forEach((s) => vergeben.add(s.id));
       if (tourFilter !== "alle" && tourFilter !== String(t.id)) continue;
-      const name = touren.find((x) => x.id === t.id)?.name;
+      const name = touren.find((x) => x.id === t.id)?.name ?? null;
+      const fs = fahrerStandId(t.staende);
       const liste = alle.filter(passt);
-      if (liste.length) res.push({ key: `t${t.id}`, tourId: t.id, titel: `Tour ${t.nummer}${name ? ` · ${name}` : ""}${t.aktiv ? "" : " (inaktiv)"}`, staende: liste, alle });
+      if (liste.length)
+        res.push({ key: `t${t.id}`, tourId: t.id, titel: `${tourTitel({ nummer: t.nummer, name }, fs != null ? standById.get(fs)?.name : null)}${t.aktiv ? "" : " (inaktiv)"}`, staende: liste, alle });
     }
     if (tourFilter === "alle" || tourFilter === "ohne") {
       const alle = staende.filter((s) => (s.aktiv || geplant.has(s.id)) && !vergeben.has(s.id));
@@ -1262,8 +1265,11 @@ export default function VertriebGrundplanPage() {
           <option value="alle">Alle Touren</option>
           {tourOptionen.map((t) => (
             <option key={t.id} value={String(t.id)}>
-              Tour {t.nummer}
-              {t.name ? ` · ${t.name}` : ""}
+              {(() => {
+                const mit = tourenMit.find((x) => x.id === t.id);
+                const fs = mit ? fahrerStandId(mit.staende) : null;
+                return tourTitel(t, fs != null ? standById.get(fs)?.name : null);
+              })()}
             </option>
           ))}
           <option value="ohne">Ohne Tour</option>

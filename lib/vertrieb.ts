@@ -63,6 +63,17 @@ export function fahrerStandId(staende: Pick<VtTourStand, "stand_id" | "reihenfol
   return mit.length ? mit[mit.length - 1].stand_id : null;
 }
 
+// Anzeigename einer Tour (Nutzer 2026-12-05): "Tour 21 – Wertheim" = Name des
+// Fahrer-Stands, denn das ist die ausschlaggebende Information. Ein frei
+// vergebener Tourname wird angehängt, wenn er etwas anderes sagt.
+export function tourZusatz(name: string | null | undefined, fahrerStandName: string | null | undefined): string {
+  return [fahrerStandName, name && name !== fahrerStandName ? name : null].filter(Boolean).join(" · ");
+}
+export function tourTitel(t: { nummer: number; name: string | null }, fahrerStandName: string | null | undefined): string {
+  const z = tourZusatz(t.name, fahrerStandName);
+  return `Tour ${t.nummer}${z ? ` – ${z}` : ""}`;
+}
+
 // Saison, die gerade geplant wird: ab September die kommende.
 export function planungsSaison(heute = new Date()): number {
   return heute.getMonth() >= 8 ? heute.getFullYear() + 1 : heute.getFullYear();

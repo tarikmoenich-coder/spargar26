@@ -23,7 +23,7 @@ import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
-import { TAGESARTEN, WOCHENTAGE, fahrerStandId, offenAnTagesart, zeitInput, zeitKurz } from "@/lib/vertrieb";
+import { TAGESARTEN, WOCHENTAGE, fahrerStandId, offenAnTagesart, tourZusatz, zeitInput, zeitKurz } from "@/lib/vertrieb";
 import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
 
 type FahrzeugOpt = { id: number; bezeichnung: string; kennzeichen: string | null; aktiv: boolean };
@@ -605,7 +605,10 @@ export default function VertriebTourenPage() {
                         <div>
                           <div className="font-semibold">
                             Tour {t.nummer}
-                            {t.name && <span className="font-normal text-neutral-600"> · {t.name}</span>}
+                            {(() => {
+                              const z = tourZusatz(t.name, fahrer != null ? standById.get(fahrer)?.name : null);
+                              return z && <span className="font-normal text-neutral-600"> – {z}</span>;
+                            })()}
                             {!t.aktiv && <span className="badge-neutral ml-2">inaktiv</span>}
                           </div>
                           <div className="text-xs text-neutral-500">
