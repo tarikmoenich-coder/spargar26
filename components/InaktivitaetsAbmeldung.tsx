@@ -28,7 +28,7 @@ import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
 
 const INAKTIVITAETS_LIMIT_MS = 60 * 60 * 1000; // 60 Minuten
-const AUSGENOMMENE_PFADE = ["/erntewirtschaft/waage/kiosk"];
+const AUSGENOMMENE_PFADE = ["/erntewirtschaft/waage/kiosk", "/halle"];
 
 const AKTIVITAETS_EREIGNISSE = [
   "mousedown",

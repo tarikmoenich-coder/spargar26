@@ -241,7 +241,7 @@ export default function Nav() {
     return () => document.removeEventListener("wheel", onWheel);
   }, []);
 
-  if (pathname === "/login") return null;
+  if (pathname === "/login" || pathname === "/halle") return null;
 
   async function logout() {
     await getSupabaseClient().auth.signOut();

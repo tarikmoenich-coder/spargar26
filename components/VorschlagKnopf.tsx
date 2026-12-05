@@ -191,7 +191,7 @@ function Knopf() {
     setTimeout(() => setMeldung(null), 4000);
   }
 
-  if (!profile || pathname === "/login") return null;
+  if (!profile || pathname === "/login" || pathname === "/halle") return null;
 
   return (
     <>

@@ -18,8 +18,9 @@ import { ArrowDown, ArrowUp, Car, GripVertical, Map as KartenIcon, Route, Undo2,
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { useProfile } from "@/lib/useProfile";
-import { darf } from "@/lib/rollen";
+import { darf, istAdmin } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
+import HalleZugang from "@/components/HalleZugang";
 import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
@@ -751,6 +752,7 @@ export default function VertriebTourenPage() {
             </section>
           );
         })}
+      {istAdmin(profile) && <HalleZugang />}
     </div>
   );
 }
