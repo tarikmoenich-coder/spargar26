@@ -147,6 +147,9 @@ export interface Employee {
   // Minijob (Stufe 3c): von der Rentenversicherungspflicht befreit - nur
   // Dokumentation, das Netto rechnet HSC.
   minijob_rv_befreit?: boolean;
+  // Springer (Migration 2026-12-05b): Landwirtschaft, darf im Vertrieb
+  // eingeplant werden (nur Einsatzplanung, Lohn bleibt in der Landwirtschaft)
+  springer?: boolean;
   gruppe_nr: string | null;
   herkunft: string | null;
   nationalitaet: string | null;

@@ -71,6 +71,7 @@ const emptyForm = {
   stundenlohn: "",
   abrechnungsart: "sozialversicherungspflichtig" as Abrechnungsart,
   minijob_rv_befreit: false,
+  springer: false,
   sozialversicherungsnummer: "",
   steuer_id: "",
   iban: "",
@@ -213,6 +214,14 @@ function ZeilenAktionen({
 export default function MitarbeiterPage() {
   const { profile } = useProfile();
   const bereiche = useBereiche(profile);
+  // Springer-Häkchen: nur Admin, Geschäftsführer, HR Landwirtschaft (Datenbank entscheidet)
+  const [springerDarf, setSpringerDarf] = useState(false);
+  useEffect(() => {
+    if (!profile) return;
+    getSupabaseClient()
+      .rpc("springer_darf_setzen")
+      .then(({ data, error }) => setSpringerDarf(!error && data === true));
+  }, [profile]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [gruppen, setGruppen] = useState<Arbeitsgruppe[]>([]);
   const [herkuenfte, setHerkuenfte] = useState<Herkunft[]>([]);
@@ -339,6 +348,14 @@ export default function MitarbeiterPage() {
         .order("personal_nr");
       return (showInactive ? basis : basis.eq("aktiv", true)).range(von, bis);
     });
+    // Springer-Kennzeichen (Migration 2026-12-05b) steht nicht in der Sicht
+    // employee_personaldaten - direkt aus employees nachlesen (fehlt die
+    // Spalte noch, bleibt es still bei "kein Springer")
+    {
+      const sp = await supabase.from("employees").select("id").eq("springer", true);
+      const ids = new Set(((sp.data as { id: string }[] | null) ?? []).map((x) => x.id));
+      for (const e of empListe) e.springer = ids.has(e.id);
+    }
     const alleNr = await ladeAlleSeiten<{
       id: string;
       personal_nr: string;
@@ -475,6 +492,7 @@ export default function MitarbeiterPage() {
       stundenlohn: emp.stundenlohn?.toString() ?? "",
       abrechnungsart: emp.abrechnungsart ?? "sozialversicherungspflichtig",
       minijob_rv_befreit: emp.minijob_rv_befreit ?? false,
+      springer: emp.springer ?? false,
       sozialversicherungsnummer: emp.sozialversicherungsnummer ?? "",
       steuer_id: emp.steuer_id ?? "",
       iban: emp.iban ?? "",
@@ -536,11 +554,23 @@ export default function MitarbeiterPage() {
       ? await supabase.from("employee_personaldaten").update(payload).eq("id", editingId)
       : await supabase.from("employee_personaldaten").insert(payload);
 
-    setSaving(false);
     if (error) {
+      setSaving(false);
       setError(error.message);
       return;
     }
+    // Springer (eigene Spalte direkt an employees, nur Admin/GF/HR LW)
+    const alt = editingId ? employees.find((e) => e.id === editingId) : null;
+    if (alt && springerDarf && bereich !== "VT" && form.springer !== (alt.springer ?? false)) {
+      const { error: e2 } = await supabase.from("employees").update({ springer: form.springer }).eq("id", alt.id);
+      if (e2) {
+        setSaving(false);
+        setError(`Gespeichert, aber Springer nicht geändert: ${e2.message}`);
+        load();
+        return;
+      }
+    }
+    setSaving(false);
     resetForm();
     load();
   }
@@ -1310,6 +1340,15 @@ export default function MitarbeiterPage() {
               von der Rentenversicherungspflicht befreit
             </label>
           )}
+          {editingId && springerDarf && (form.bereich || bereiche.standard) !== "VT" && (
+            <label
+              className="flex items-center gap-2 text-xs text-neutral-600"
+              title="Taucht bei den Verkäufern auf und kann im Vertrieb ganz normal eingeplant werden. Lohn bleibt in der Landwirtschaft."
+            >
+              <input type="checkbox" checked={form.springer} onChange={(e) => setForm({ ...form, springer: e.target.checked })} />
+              Springer – darf im Vertrieb eingeplant werden
+            </label>
+          )}
         </Abschnitt>
 
         <Abschnitt titel="Zahlung">
@@ -1757,6 +1796,11 @@ export default function MitarbeiterPage() {
                   {bereiche.mehrere && !bereiche.ansicht && emp.bereich !== "LW" && (
                     <span className="badge-neutral ml-1 text-[10px]" title="Bereich">
                       {bereiche.label(emp.bereich)}
+                    </span>
+                  )}
+                  {emp.springer && emp.bereich !== "VT" && (
+                    <span className="badge-neutral ml-1 text-[10px]" title="Springer: darf im Vertrieb eingeplant werden">
+                      Springer
                     </span>
                   )}
                 </td>

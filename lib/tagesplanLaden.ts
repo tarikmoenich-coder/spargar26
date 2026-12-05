@@ -20,6 +20,7 @@ import type {
 } from "@/lib/types";
 import { ladeAlleMitFehler, ladeAlleSeiten } from "@/lib/ladeAlle";
 import type { Fahrzeug } from "@/lib/tagesplan";
+import { mitSpringern, springerLaden } from "@/lib/vtSpringer";
 
 export type VtPerson = {
   id: string;
@@ -78,12 +79,13 @@ export async function tagesplanDatenLaden(sb: SupabaseClient, von: string, bis: 
     sb.from("vt_stand_saison").select("*").in("saison_jahr", jahre),
     ladeAlleMitFehler<VtGrundplanWechsel>((a, b) => sb.from("vt_grundplan_wechsel").select("*").in("saison_jahr", jahre).order("id").range(a, b)),
   ]);
+  const springer = await springerLaden(sb);
   const tel = await Promise.all(jahre.map((j) => sb.rpc("vt_verkaeufer_telefone", { p_saison: j })));
   const telefone = new Map<string, string>();
   for (const r of tel) for (const x of (r.data as { employee_id: string; telefon: string }[] | null) ?? []) telefone.set(x.employee_id, x.telefon);
   const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error ?? fe.error ?? ae.error ?? tt.error ?? ab.error ?? dr.error ?? ss.error ?? gw.error;
   return {
-    personen: p,
+    personen: mitSpringern(p, springer),
     fsDoku: fs,
     planung: (pl.data as VtVerkaeuferSaison[]) ?? [],
     verf: (v.data as VtVerfuegbarkeit[]) ?? [],

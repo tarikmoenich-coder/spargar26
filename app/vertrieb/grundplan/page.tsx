@@ -55,8 +55,9 @@ import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { grundplanAm, nochDabei, saisonText } from "@/lib/tagesplan";
 import { sucheNormal } from "@/lib/suche";
 import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
+import { mitSpringern, springerLaden } from "@/lib/vtSpringer";
 
-type Person = { id: string; personal_nr: string; name: string; vorname: string; fuehrerschein_b: boolean | null; geschlecht: "M" | "F" | null };
+type Person = { id: string; personal_nr: string; name: string; vorname: string; fuehrerschein_b: boolean | null; geschlecht: "M" | "F" | null; springer?: boolean };
 type Feld = { stand_id: number; wochentag: number; halbtag: VtHalbtag };
 type Umfang = "VM" | "NM" | "TAG";
 // Auswahl-Fenster: entweder für ein Feld (Tag eines Standes) oder für die ganze Zeile
@@ -174,7 +175,7 @@ export default function VertriebGrundplanPage() {
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
-    const [p, fs, pl, v, s, z, t, ts, g, ss, gw] = await Promise.all([
+    const [p, fs, pl, v, s, z, t, ts, g, ss, gw, sp] = await Promise.all([
       // seitenweise - PostgREST liefert je Abfrage höchstens 1000 Zeilen
       ladeAlleSeiten<Person>((von, bis) =>
         sb
@@ -202,10 +203,11 @@ export default function VertriebGrundplanPage() {
       ladeAlleMitFehler<VtGrundplanWechsel>((von, bis) =>
         sb.from("vt_grundplan_wechsel").select("*").eq("saison_jahr", saison).order("id").range(von, bis)
       ),
+      springerLaden(sb),
     ]);
     const err = pl.error ?? v.error ?? s.error ?? z.error ?? t.error ?? ts.error ?? g.error ?? gw.error;
     setFehler(err ? err.message : null);
-    setPersonen(p);
+    setPersonen(mitSpringern<Person>(p, sp.map((x) => ({ ...x, springer: true }))));
     setFsDoku(fs);
     setPlanung((pl.data as VtVerkaeuferSaison[]) ?? []);
     setVerf((v.data as VtVerfuegbarkeit[]) ?? []);
@@ -1585,6 +1587,11 @@ export default function VertriebGrundplanPage() {
                         <span className="truncate font-medium">
                           {p.name}, {p.vorname}
                         </span>
+                        {p.springer && (
+                          <span className="shrink-0 rounded bg-sand-200 px-1 text-[10px] text-neutral-600" title="Springer aus der Landwirtschaft">
+                            Springer
+                          </span>
+                        )}
                         {hatFuehrerschein(p.id) && <Car className="h-3 w-3 shrink-0 text-neutral-500" />}
                         {telefone.get(p.id) && (
                           <a

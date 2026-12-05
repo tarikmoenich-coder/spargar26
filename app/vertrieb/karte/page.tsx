@@ -21,6 +21,7 @@ import type { VtGrundplan, VtGrundplanWechsel, VtStand, VtStandZeit, VtTagesart,
 import { grundplanAm } from "@/lib/tagesplan";
 import { saisonVon } from "@/lib/tagesplanLaden";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
+import { springerLaden } from "@/lib/vtSpringer";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, planungsSaison, tourTitel, tourZusatz } from "@/lib/vertrieb";
 import { sucheNormal } from "@/lib/suche";
 import { hofHolen, kmText, minutenText, routenSchluessel, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
@@ -119,6 +120,9 @@ export default function VertriebKartePage() {
       for (const e of (data as { id: string; name: string; vorname: string | null }[]) ?? [])
         m.set(e.id, `${e.vorname ? `${e.vorname} ` : ""}${e.name}`);
     }
+    // Springer aus der Landwirtschaft sind über employees nicht sichtbar
+    if (ids.some((id) => !m.has(id)))
+      for (const e of await springerLaden(sb)) if (!m.has(e.id)) m.set(e.id, `${e.vorname ? `${e.vorname} ` : ""}${e.name}`);
     setNamen(m);
     const hu = await sb.from("vt_huette_einsatz").select("stand_id, art, erledigt_am, foto_pfad").eq("saison_jahr", saison).not("erledigt_am", "is", null);
     const steht = ((hu.data as { stand_id: number; art: string; erledigt_am: string; foto_pfad: string | null }[] | null) ?? []).filter((x) => x.art === "aufbau");

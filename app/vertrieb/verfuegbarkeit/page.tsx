@@ -30,6 +30,7 @@ import { HALBTAGE, WOCHENTAGE, planungsSaison } from "@/lib/vertrieb";
 import { ladeAlleSeiten, ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { datumPlusTageIso } from "@/lib/datum";
 import { vertretungenImZeitraum } from "@/lib/vertretung";
+import { mitSpringern, springerLaden } from "@/lib/vtSpringer";
 
 type Person = {
   id: string;
@@ -38,6 +39,7 @@ type Person = {
   vorname: string;
   aktiv: boolean;
   fuehrerschein_b: boolean | null;
+  springer?: boolean;
 };
 
 const SPALTEN = WOCHENTAGE.flatMap((t) => HALBTAGE.map((h) => ({ tag: t.nr, kurz: t.kurz, halbtag: h.wert })));
@@ -67,7 +69,7 @@ export default function VertriebVerfuegbarkeitPage() {
     const sb = getSupabaseClient();
     // employees (Vertrieb) und Führerschein-Einträge (alle Bereiche)
     // seitenweise - PostgREST liefert je Abfrage höchstens 1000 Zeilen.
-    const [p, fs, pl, r, a, s, z] = await Promise.all([
+    const [p, fs, pl, r, a, s, z, sp] = await Promise.all([
       ladeAlleSeiten<Person>((von, bis) =>
         sb
           .from("employees")
@@ -87,10 +89,11 @@ export default function VertriebVerfuegbarkeitPage() {
       sb.from("vt_abwesenheit").select("*").gte("bis", `${saison}-01-01`).lte("von", `${saison}-12-31`).order("von"),
       sb.from("vt_stand").select("*").eq("aktiv", true),
       ladeAlleMitFehler<VtStandZeit>((von, bis) => sb.from("vt_stand_zeit").select("*").order("id").range(von, bis)),
+      springerLaden(sb),
     ]);
     const err = pl.error ?? r.error ?? a.error ?? s.error ?? z.error;
     setFehler(err ? err.message : null);
-    setPersonen(p);
+    setPersonen(mitSpringern<Person>(p, sp.map((x) => ({ ...x, springer: true }))));
     setFsDoku(fs);
     setPlanung((pl.data as VtVerkaeuferSaison[]) ?? []);
     setRaster((r.data as VtVerfuegbarkeit[]) ?? []);
@@ -404,7 +407,7 @@ export default function VertriebVerfuegbarkeitPage() {
             <option value="">Person hinzufügen …</option>
             {nichtGeplant.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}, {p.vorname} ({p.personal_nr}){p.aktiv ? "" : " – inaktiv"}
+                {p.name}, {p.vorname} ({p.personal_nr}){p.springer ? " – Springer" : ""}{p.aktiv ? "" : " – inaktiv"}
               </option>
             ))}
           </select>
@@ -458,6 +461,11 @@ export default function VertriebVerfuegbarkeitPage() {
                     <td className="whitespace-nowrap">
                       {p.name}, {p.vorname}
                       <span className="ml-1 text-xs text-neutral-500">{p.personal_nr}</span>
+                      {p.springer && (
+                        <span className="badge-neutral ml-1" title="Springer aus der Landwirtschaft - Lohn läuft dort weiter">
+                          Springer
+                        </span>
+                      )}
                       {abwAnz > 0 && (
                         <span className="badge-neutral ml-1" title="Abwesenheiten in dieser Saison (unten)">
                           {abwAnz} abw.
@@ -465,7 +473,7 @@ export default function VertriebVerfuegbarkeitPage() {
                       )}
                     </td>
                     <td className="text-center">
-                      {darfPflegen && !fsDoku.some((f) => f.employee_id === p.id) ? (
+                      {darfPflegen && !p.springer && !fsDoku.some((f) => f.employee_id === p.id) ? (
                         <input
                           type="checkbox"
                           title="Führerschein Klasse B"
