@@ -42,16 +42,31 @@ QUEUE_DATEI=/etc/ernte-scan-agent/queue.jsonl
 # (2026-10-21), 3s ist fuer eine einzelne Box unproblematisch.
 RETRY_INTERVALL_S=3
 
-# LED-Statusanzeige (RGB-Leuchte Signal-Construct SWBM08952L020 an dio0-dio2,
-# siehe README "LED-Statusanzeige"). "simuliert" loggt nur "LED-SIM: ..."
-# statt echte ubus-Aufrufe zu machen - solange die LED nicht verkabelt und
-# elektrisch verifiziert ist, NICHT auf "echt" stellen.
+# LED-Statusanzeige + Piepser (RGB-Leuchte Signal-Construct SWBM08952L020 an
+# dio0-dio2, seit 2026-12-07 haengt am BLAUEN Kanal der Piepser - siehe README
+# "LED-Statusanzeige und Piepser"). "simuliert" loggt nur "LED-SIM: ..."
+# statt echte ubus-Aufrufe zu machen.
 LED_MODUS=simuliert
 LED_PIN_ROT=dio0
 LED_PIN_GRUEN=dio1
 LED_PIN_BLAU=dio2
+# Pin-Wert fuer "an": Die Leiterplatte invertiert Gruen und Blau/Piepser per
+# Transistor, Rot nicht. Leuchtet/piept es genau verkehrt herum, hier tauschen.
+LED_AN_ROT=1
+LED_AN_GRUEN=0
+LED_AN_BLAU=0
+# Kiste ok: Gruen blinkt LED_BLINK_ANZAHL x, dabei Piep von PIEP_LANG_MS
 LED_BLINK_AN_MS=150
 LED_BLINK_AUS_MS=150
 LED_BLINK_ANZAHL=2
+PIEP_LANG_MS=600
+# Fehler: FEHLER_ANZAHL x rot blinken + piepen, je FEHLER_MS an/aus
+FEHLER_ANZAHL=6
+FEHLER_MS=80
+# Kein Netz (Scan gespeichert): kurzer Tick + 2x langsam gelb
+OFFLINE_BLINK_MS=400
+OFFLINE_PIEP_MS=60
+# Nur Scans, die hoechstens so alt sind, bekommen ein Signal
+FRISCH_S=60
 LED_ZUSTAND_DATEI=/etc/ernte-scan-agent/led_zustand
-LED_BLINK_ZAEHLER_DATEI=/etc/ernte-scan-agent/led_blink_zaehler
+LED_EREIGNIS_DATEI=/etc/ernte-scan-agent/led_ereignisse
