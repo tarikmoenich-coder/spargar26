@@ -81,7 +81,53 @@ lokal bestätigt: gültiger Code → versendet und aus der Warteschlange
 entfernt; ungültiger Code → verworfen und ebenfalls aus der Warteschlange
 entfernt (statt wie vorher dauerhaft hängen zu bleiben).
 
-## LED-Statusanzeige (SpidertrackBox-Erweiterung, 2026-10-20)
+## LED-Statusanzeige und Piepser (Stand 2026-12-07)
+
+Seit 2026-12-07 hängt am **blauen Kanal (`dio2`) der Piepser** (Leiterplatte).
+Blau wird nicht mehr als Licht benutzt. Die Leiterplatte **invertiert Grün und
+Blau/Piepser** per Transistor, Rot nicht (sonst leuchteten beim Booten alle
+LEDs, und der Piepser hätte bis zum Skriptstart dauergepiept). Deshalb
+`LED_AN_ROT=1`, `LED_AN_GRUEN=0`, `LED_AN_BLAU=0` = Pin-Wert für „an“.
+
+| Zustand / Ereignis | Anzeige |
+|---|---|
+| Start, noch keine Serververbindung | **Rot** |
+| Server erreichbar, niemand angemeldet | **Gelb** |
+| War verbunden, jetzt kein Netz | **Gelb blinkend** (Scans werden lokal gesammelt) |
+| Angemeldet | **Grün** |
+| Anmeldung bestätigt | Grün + **langer Piep** |
+| Kiste bestätigt | Grün blinkt **2× kurz**, dabei **langer Piep** |
+| Fehler (Karte unbekannt/gesperrt, Code unlesbar, Kiste noch offen, nicht angemeldet, Maschine unbekannt/inaktiv, falscher Token) | **schnelles rotes Blinken + kurze schnelle Pieptöne** |
+| Kein Netz beim Scan (Scan gespeichert, wird nachgereicht) | ruhig: **kurzer Tick + 2× langsam gelb** |
+
+- Die Rückmeldung kommt **nach der Serverantwort**. Seit 2026-12-07
+  verarbeitet `ernte-ingest` den Scan sofort (statt bis zu einer Minute
+  später per pg_cron) und antwortet mit `"ergebnis":"ok"|"fehler"` und `"grund"`.
+- Die Sendeschleife schickt neue Scans **sofort** (prüft alle 0,2 s), nur nach
+  einem Fehlschlag wartet sie `RETRY_INTERVALL_S`.
+- Signal nur für **frische** Scans (`FRISCH_S`, 60 s): Nach einer Offline-Phase
+  nachgereichte Scans piepen nicht noch einmal.
+- Bei ungültiger Karte oder „nicht angemeldet“ geht die Box auf Gelb zurück.
+- `led_schleife` ist weiterhin der **einzige** GPIO-Schreiber. Lese- und
+  Sendeschleife schreiben nur den Dauerzustand (`LED_ZUSTAND_DATEI`) bzw.
+  einmalige Ereignisse (`LED_EREIGNIS_DATEI`).
+- Beim Beenden des Agenten wird der Piepser sicher abgeschaltet, Rot an.
+- Warteschlangen-Zeilen haben seit 2026-12-07 das Format `<epoch> <json>`.
+  Alte Zeilen (`{...}`) werden still weiterverschickt.
+
+Lokal mit BusyBox-ash, PTY-Paar (socat) und Fake-Server durchgetestet:
+Anmeldung, Kiste, Kiste noch offen, Visitenkarte, ungültige Karte, Server weg
+und wieder da.
+
+**Vor `LED_MODUS=echt`** auf der neuen Leiterplatte einmal von Hand prüfen
+(Piepser sollte bei `value 0` piepen, bei `1` still sein):
+```
+ubus call ioman.gpio.dio2 update '{"direction":"out","value":"0"}'   # Piep an
+ubus call ioman.gpio.dio2 update '{"direction":"out","value":"1"}'   # Piep aus
+```
+
+### Ältere Fassung (2026-10-20) - Hintergrund
+
 
 RGB-Status-LED (Signal-Construct SWBM08952L020, Common-Anode, 12 V) an den
 drei konfigurierbaren I/O-Pins des TRB246. Diese sind laut Teltonika-Doku
@@ -159,8 +205,7 @@ korrekt.
   bräuchte einen `ubus`-Aufruf auf dem Gerät, dessen genaue Syntax für dieses
   Modell nicht verifiziert ist — lieber später sauber nachrüsten als jetzt
   raten.
-- **Kein Erfolgston** (Piezo-Summer am Digitalausgang, siehe Plan) — kommt,
-  sobald das Grundgerüst steht.
+- ~~Kein Erfolgston~~ - seit 2026-12-07 gebaut (Piepser am blauen Kanal).
 - **`ernte-ingest` ist jetzt gebaut und deployt** (`supabase/functions/ernte-ingest/`,
   2026-10-17), End-to-End per `curl` vom TRB246 selbst verifiziert.
 - **Kein eigener manueller LED-Testmodus** (z.B. "Rot einschalten" als

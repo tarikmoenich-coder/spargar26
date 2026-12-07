@@ -210,7 +210,7 @@ Deno.serve(async (req) => {
   }
 
   if (zeilen.length === 0) {
-    return json({ angenommen: 0, dubletten: 0, klassifizierung, fehler }, 400);
+    return json({ angenommen: 0, dubletten: 0, klassifizierung, ergebnis: "fehler", grund: "code_ungueltig", fehler }, 400);
   }
 
   // on conflict do nothing (idx_ernte_scan_idempotenz, siehe Migration
@@ -226,10 +226,72 @@ Deno.serve(async (req) => {
   }
 
   const angenommen = eingefuegt?.length ?? 0;
+  const { ergebnis, grund } = await sofortPruefen(
+    (eingefuegt ?? []).map((z) => z.id as number),
+    klassifizierung,
+    fehler.length > 0,
+  );
   return json({
     angenommen,
     dubletten: zeilen.length - angenommen,
     klassifizierung,
+    ergebnis,
+    ...(grund ? { grund } : {}),
     ...(fehler.length > 0 ? { fehler } : {}),
   });
 });
+
+// Sofort-Rueckmeldung fuer Piepser/LED an der Box (Nutzer-Vorgabe
+// 2026-12-07): Statt bis zu einer Minute auf pg_cron zu warten, wird der
+// Scan hier gleich durch dieselbe Verarbeitung geschickt
+// (ernte_scan_verarbeiten, seit Migration 2026-12-07c mit Sperre gegen
+// gleichzeitige Laeufe) und deren Ergebnis zurueckgegeben. Keine eigene,
+// doppelte Pruef-Logik. Antwort bleibt HTTP 200 - der Scan IST gespeichert,
+// die Box darf ihn nicht erneut schicken; "ergebnis" sagt nur, ob es ein
+// Fehlersignal geben soll. Kurze Gruende (grund) fuer das Box-Protokoll.
+async function sofortPruefen(
+  ids: number[],
+  klassifizierung: { code: string; typ: Klassifizierung }[],
+  hatFormatFehler: boolean,
+): Promise<{ ergebnis: "ok" | "fehler"; grund: string | null }> {
+  const karte = klassifizierung.find((k) => k.typ === "person_unbekannt" || k.typ === "person_gesperrt");
+  if (karte) {
+    return { ergebnis: "fehler", grund: karte.typ === "person_gesperrt" ? "karte_gesperrt" : "karte_unbekannt" };
+  }
+  if (hatFormatFehler) return { ergebnis: "fehler", grund: "code_ungueltig" };
+  // Nur Dubletten (Box hat nach Netzproblem erneut geschickt) -> war schon da.
+  if (ids.length === 0) return { ergebnis: "ok", grund: null };
+
+  const { error: rpcFehler } = await supabase.rpc("ernte_scan_verarbeiten");
+  // Verarbeitung klemmt -> Scan ist trotzdem sicher gespeichert, pg_cron
+  // holt ihn nach. Kein Fehlersignal, sonst scannt der Helfer doppelt.
+  if (rpcFehler) return { ergebnis: "ok", grund: null };
+
+  const { data: verarbeitet } = await supabase
+    .from("ernte_scan")
+    .select("id, ereignis, tag_uid, zeitpunkt, verarbeitet_am, verarbeitung_fehler")
+    .in("id", ids);
+
+  for (const z of verarbeitet ?? []) {
+    const f = (z.verarbeitung_fehler as string | null) ?? "";
+    if (f.startsWith("unbekannte maschine")) return { ergebnis: "fehler", grund: "maschine_unbekannt" };
+    if (f === "maschine inaktiv") return { ergebnis: "fehler", grund: "maschine_inaktiv" };
+    if (f.includes("offenen, ungewogenen Zyklus")) return { ergebnis: "fehler", grund: "kiste_noch_offen" };
+    if (f) return { ergebnis: "fehler", grund: "verarbeitung" };
+
+    // Kiste ohne angemeldete Person: Zyklus wird angelegt (Ernte geht nicht
+    // verloren), aber ohne Person -> Fehlersignal, damit sich der Helfer
+    // anmeldet. Sperrzeit-Wiederholungen haben keinen eigenen Zyklus -> ok.
+    if (z.ereignis === "kiste" && z.verarbeitet_am) {
+      const { data: zyklus } = await supabase
+        .from("ernte_kiste_zyklus")
+        .select("schicht_id")
+        .eq("tag_uid", z.tag_uid)
+        .eq("befuellt_am", z.zeitpunkt)
+        .limit(1)
+        .maybeSingle();
+      if (zyklus && zyklus.schicht_id === null) return { ergebnis: "fehler", grund: "nicht_angemeldet" };
+    }
+  }
+  return { ergebnis: "ok", grund: null };
+}

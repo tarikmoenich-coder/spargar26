@@ -33,28 +33,44 @@ fi
 : "${QUEUE_DATEI:=/etc/ernte-scan-agent/queue.jsonl}"
 : "${RETRY_INTERVALL_S:=30}"
 
-# LED-Statusanzeige (SpidertrackBox-Erweiterung) - siehe README, Abschnitt
-# "LED-Statusanzeige". LED_MODUS=simuliert loggt nur, statt echte ubus-Aufrufe
-# zu machen - solange die LED nicht verkabelt ist, Standard.
+# LED-Statusanzeige + Piepser (SpidertrackBox) - siehe README, Abschnitt
+# "LED-Statusanzeige und Piepser". LED_MODUS=simuliert loggt nur, statt echte
+# ubus-Aufrufe zu machen.
 : "${LED_MODUS:=simuliert}"
 : "${LED_PIN_ROT:=dio0}"
 : "${LED_PIN_GRUEN:=dio1}"
+# Seit 2026-12-07 haengt am blauen Kanal der PIEPSER (Leiterplatte), die
+# blaue Farbe wird nicht mehr als Licht benutzt.
 : "${LED_PIN_BLAU:=dio2}"
+# Welcher Pin-Wert bedeutet "an"? Die Leiterplatte (2026-12) invertiert
+# Gruen und Blau/Piepser per Transistor, Rot nicht - sonst leuchteten beim
+# Booten alle LEDs und der Piepser haette bis zum Skriptstart dauergepiept.
+: "${LED_AN_ROT:=1}"
+: "${LED_AN_GRUEN:=0}"
+: "${LED_AN_BLAU:=0}"
 : "${LED_BLINK_AN_MS:=150}"
 : "${LED_BLINK_AUS_MS:=150}"
 : "${LED_BLINK_ANZAHL:=2}"
+: "${PIEP_LANG_MS:=600}"
+: "${FEHLER_ANZAHL:=6}"
+: "${FEHLER_MS:=80}"
+: "${OFFLINE_BLINK_MS:=400}"
+: "${OFFLINE_PIEP_MS:=60}"
+# Nur Scans, die hoechstens so alt sind, bekommen Piepser/Blinken - ein nach
+# einer Offline-Phase Minuten spaeter nachgereichter Scan soll nicht
+# ueberraschend piepen.
+: "${FRISCH_S:=60}"
 : "${LED_ZUSTAND_DATEI:=/etc/ernte-scan-agent/led_zustand}"
-: "${LED_BLINK_ZAEHLER_DATEI:=/etc/ernte-scan-agent/led_blink_zaehler}"
+: "${LED_EREIGNIS_DATEI:=/etc/ernte-scan-agent/led_ereignisse}"
 
 mkdir -p "$(dirname "$QUEUE_DATEI")"
 touch "$QUEUE_DATEI"
 mkdir -p "$(dirname "$LED_ZUSTAND_DATEI")"
-[ -f "$LED_ZUSTAND_DATEI" ] || echo "ROT" > "$LED_ZUSTAND_DATEI"
-[ -f "$LED_BLINK_ZAEHLER_DATEI" ] || echo "0" > "$LED_BLINK_ZAEHLER_DATEI"
+echo "ROT" > "$LED_ZUSTAND_DATEI"
+: > "$LED_EREIGNIS_DATEI"
 
 if [ "$INGEST_URL" = "http://PLATZHALTER.invalid/ernte-ingest" ]; then
-  echo "WARNUNG: INGEST_URL ist noch der Platzhalter - die Edge Function ernte-ingest" \
-       "existiert laut Plan noch nicht. Scans werden trotzdem gelesen und in" \
+  echo "WARNUNG: INGEST_URL ist noch der Platzhalter - Scans werden gelesen und in" \
        "$QUEUE_DATEI gesammelt, aber bis zur echten URL nie verschickt." >&2
 fi
 
@@ -62,18 +78,28 @@ jetzt_iso() {
   date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
+jetzt_s() {
+  date +%s
+}
+
 # Einzige Stelle im Skript, die jemals eine GPIO anfasst - nur led_schleife
-# ruft das auf, nie lese_schleife/sende_schleife direkt (vermeidet, dass zwei
-# Prozesse unabhaengig an denselben Pins schalten).
+# (und das Aufraeumen beim Beenden) ruft das auf. $2 = 1 (an) / 0 (aus),
+# die Umrechnung auf den echten Pin-Wert (Invertierung) passiert hier.
 led_dio_setzen() {
-  pin="$1"; wert="$2"
+  pin="$1"; an="$2"
+  if [ "$pin" = "$LED_PIN_ROT" ]; then an_wert="$LED_AN_ROT"
+  elif [ "$pin" = "$LED_PIN_GRUEN" ]; then an_wert="$LED_AN_GRUEN"
+  else an_wert="$LED_AN_BLAU"
+  fi
+  if [ "$an" = "1" ]; then wert="$an_wert"; else wert=$((1 - an_wert)); fi
   if [ "$LED_MODUS" = "echt" ]; then
-    ubus call "ioman.gpio.$pin" update "{\"direction\":\"out\",\"value\":\"$wert\"}" >/dev/null 2>&1
+    ubus call "ioman.gpio.$pin" update "{\"direction\":\"out\",\"value\":\"$wert\"}" >/dev/null 2>&1 || true
   else
-    echo "LED-SIM: $pin=$wert"
+    echo "LED-SIM: $pin=$wert (an=$an)"
   fi
 }
 
+# rot gruen piepser (jeweils 1 = an)
 led_farbe() {
   led_dio_setzen "$LED_PIN_ROT" "$1"
   led_dio_setzen "$LED_PIN_GRUEN" "$2"
@@ -85,50 +111,102 @@ led_gelb() { led_farbe 1 1 0; }
 led_gruen() { led_farbe 0 1 0; }
 led_aus() { led_farbe 0 0 0; }
 
-# Von sende_schleife aufgerufen: schreibt nur den GEWUENSCHTEN Dauerzustand
-# (ROT/GELB/GRUEN/GELB_BLINKT) in eine Datei - fasst selbst keine GPIO an,
-# das macht ausschliesslich led_schleife weiter unten.
+ms_warten() {
+  usleep $(($1 * 1000))
+}
+
+# Von Sende-/Leseschleife aufgerufen: schreibt nur den GEWUENSCHTEN
+# Dauerzustand (ROT/GELB/GRUEN/GELB_BLINKT) - fasst selbst keine GPIO an.
 led_zustand_setzen() {
   echo "$1" > "$LED_ZUSTAND_DATEI"
 }
 
-# Von sende_schleife aufgerufen, einmal pro erfolgreich zugestelltem Scan:
-# erhoeht nur einen Zaehler. led_schleife beobachtet den und blinkt dann
-# selbst - so blinkt nie mehr als ein Prozess gleichzeitig.
-led_bestaetigung_blinken() {
-  aktuell="$(cat "$LED_BLINK_ZAEHLER_DATEI" 2>/dev/null || echo 0)"
-  echo "$((aktuell + 1))" > "$LED_BLINK_ZAEHLER_DATEI"
+# Von Sende-/Leseschleife aufgerufen: meldet ein einmaliges Signal
+# (OK_LOGIN, OK_KISTE, FEHLER, OFFLINE). led_schleife spielt es ab - so
+# schaltet nie mehr als ein Prozess an den Pins.
+ereignis_melden() {
+  echo "$1" >> "$LED_EREIGNIS_DATEI"
 }
 
-# Dritter Hintergrundprozess, einziger GPIO-Schreiber. Eigenes, kurzes
-# Tick-Intervall fuer fluessiges Blinken - unabhaengig vom viel laengeren
-# RETRY_INTERVALL_S der Sendeschleife.
+# --- Signalmuster (Nutzer-Vorgabe 2026-12-07) ------------------------------
+# Login ok:  Gruen + langer Piep.
+signal_ok_login() {
+  led_farbe 0 1 1
+  ms_warten "$PIEP_LANG_MS"
+  led_farbe 0 1 0
+}
+
+# Kiste ok:  Gruen blinkt 2x kurz, dabei langer Piep.
+signal_ok_kiste() {
+  dauer=0
+  led_farbe 0 0 1
+  i=0
+  while [ "$i" -lt "$LED_BLINK_ANZAHL" ]; do
+    led_farbe 0 1 1
+    ms_warten "$LED_BLINK_AN_MS"
+    led_farbe 0 0 1
+    ms_warten "$LED_BLINK_AUS_MS"
+    dauer=$((dauer + LED_BLINK_AN_MS + LED_BLINK_AUS_MS))
+    i=$((i + 1))
+  done
+  if [ "$dauer" -lt "$PIEP_LANG_MS" ]; then
+    ms_warten $((PIEP_LANG_MS - dauer))
+  fi
+  led_aus
+}
+
+# Fehler:  schnelles rotes Blinken + kurze schnelle Pieptoene, gleichzeitig.
+signal_fehler() {
+  i=0
+  while [ "$i" -lt "$FEHLER_ANZAHL" ]; do
+    led_farbe 1 0 1
+    ms_warten "$FEHLER_MS"
+    led_aus
+    ms_warten "$FEHLER_MS"
+    i=$((i + 1))
+  done
+}
+
+# Kein Netz (Scan ist lokal gespeichert, wird nachgereicht):  ruhig - ein
+# kurzer leiser Tick und 2x langsam gelb.
+signal_offline() {
+  led_farbe 1 1 1
+  ms_warten "$OFFLINE_PIEP_MS"
+  led_farbe 1 1 0
+  ms_warten $((OFFLINE_BLINK_MS - OFFLINE_PIEP_MS))
+  led_aus
+  ms_warten "$OFFLINE_BLINK_MS"
+  led_gelb
+  ms_warten "$OFFLINE_BLINK_MS"
+  led_aus
+  ms_warten "$OFFLINE_BLINK_MS"
+}
+
+# Dritter Hintergrundprozess, einziger GPIO-Schreiber.
 led_schleife() {
-  letzter_blink_zaehler="$(cat "$LED_BLINK_ZAEHLER_DATEI" 2>/dev/null || echo 0)"
   blink_phase_an=1
   zuletzt_angezeigt=""
   while true; do
-    aktueller_blink_zaehler="$(cat "$LED_BLINK_ZAEHLER_DATEI" 2>/dev/null || echo 0)"
-    if [ "$aktueller_blink_zaehler" != "$letzter_blink_zaehler" ]; then
-      letzter_blink_zaehler="$aktueller_blink_zaehler"
-      i=0
-      while [ "$i" -lt "$LED_BLINK_ANZAHL" ]; do
-        led_farbe 0 1 0
-        usleep $((LED_BLINK_AN_MS * 1000))
-        led_aus
-        usleep $((LED_BLINK_AUS_MS * 1000))
-        i=$((i + 1))
-      done
-      # Danach steht wieder der letzte Dauerzustand an - neu anwenden
-      # erzwingen, da led_gelb/led_rot gerade erst ueberschrieben wurden.
+    if [ -s "$LED_EREIGNIS_DATEI" ]; then
+      abholung="${LED_EREIGNIS_DATEI}.abholen"
+      mv "$LED_EREIGNIS_DATEI" "$abholung"
+      : > "$LED_EREIGNIS_DATEI"
+      while IFS= read -r ereignis; do
+        case "$ereignis" in
+          OK_LOGIN) signal_ok_login ;;
+          OK_KISTE) signal_ok_kiste ;;
+          FEHLER) signal_fehler ;;
+          OFFLINE) signal_offline ;;
+        esac
+      done < "$abholung"
+      rm -f "$abholung"
+      # Danach den Dauerzustand neu anwenden.
       zuletzt_angezeigt=""
     fi
 
     zustand="$(cat "$LED_ZUSTAND_DATEI" 2>/dev/null || echo ROT)"
     case "$zustand" in
       GELB_BLINKT)
-        # Blinkt selbst jeden Tick - hier bewusst KEIN "nur bei Aenderung
-        # schreiben", das Umschalten IST die Anzeige.
         if [ "$blink_phase_an" = "1" ]; then
           led_gelb
           blink_phase_an=0
@@ -139,26 +217,19 @@ led_schleife() {
         zuletzt_angezeigt=""
         usleep 500000
         ;;
-      GELB)
-        if [ "$zuletzt_angezeigt" != "GELB" ]; then
-          led_gelb
-          zuletzt_angezeigt="GELB"
+      GELB|GRUEN)
+        if [ "$zuletzt_angezeigt" != "$zustand" ]; then
+          if [ "$zustand" = "GELB" ]; then led_gelb; else led_gruen; fi
+          zuletzt_angezeigt="$zustand"
         fi
-        usleep 300000
-        ;;
-      GRUEN)
-        if [ "$zuletzt_angezeigt" != "GRUEN" ]; then
-          led_gruen
-          zuletzt_angezeigt="GRUEN"
-        fi
-        usleep 300000
+        usleep 100000
         ;;
       *)
         if [ "$zuletzt_angezeigt" != "ROT" ]; then
           led_rot
           zuletzt_angezeigt="ROT"
         fi
-        usleep 300000
+        usleep 100000
         ;;
     esac
   done
@@ -174,13 +245,17 @@ json_escape() {
 # Ein einzelner Scan wird sofort als Zeile angehaengt - das ist die einzige
 # Stelle, die wirklich passieren MUSS, bevor der naechste Scan verarbeitet
 # wird. Kein Netzwerk-Aufruf hier drin.
+# Zeilenformat seit 2026-12-07: "<epoch> <json>". epoch = Lesezeitpunkt fuer
+# die Frische-Pruefung (Piepser nur bei frischen Scans); 0 = "schon
+# signalisiert, spaeter still nachreichen". Alte Zeilen ohne Praefix ({...})
+# werden ebenfalls still verschickt.
 scan_einreihen() {
-  code_roh="$1"
+  code_roh="$1"; epoch="$2"
   code="$(json_escape "$code_roh")"
   box="$(json_escape "$BOX_ID")"
   ts="$(jetzt_iso)"
-  printf '{"box":"%s","events":[{"typ":"scan","code":"%s","ts":"%s"}]}\n' \
-    "$box" "$code" "$ts" >> "$QUEUE_DATEI"
+  printf '%s {"box":"%s","events":[{"typ":"scan","code":"%s","ts":"%s"}]}\n' \
+    "$epoch" "$box" "$code" "$ts" >> "$QUEUE_DATEI"
 }
 
 # Leseschleife: oeffnet die serielle Schnittstelle und haengt jede nicht-leere
@@ -215,7 +290,18 @@ lese_schleife() {
       code="$(printf '%s' "$zeile" | tr -d '\r\n')"
       [ -n "$code" ] || continue
       echo "Scan: $code"
-      scan_einreihen "$code"
+      # Box weiss schon, dass sie offline ist -> sofort das ruhige Signal,
+      # Scan wird spaeter still nachgereicht.
+      zustand="$(cat "$LED_ZUSTAND_DATEI" 2>/dev/null || echo ROT)"
+      case "$zustand" in
+        ROT|GELB_BLINKT)
+          scan_einreihen "$code" 0
+          ereignis_melden OFFLINE
+          ;;
+        *)
+          scan_einreihen "$code" "$(jetzt_s)"
+          ;;
+      esac
     done
     exec 3<&-
     echo "Serielle Schnittstelle $SERIAL_DEV getrennt/Fehler - versuche in 5s erneut" >&2
@@ -223,26 +309,29 @@ lese_schleife() {
   done
 }
 
-# Sendeschleife: holt sich in Abstaenden den AKTUELLEN Inhalt der
-# Warteschlange (per mv "weggedreht", damit waehrenddessen eintreffende neue
-# Scans nicht angefasst werden), versucht jede Zeile zu verschicken -
-# fehlgeschlagene Zeilen wandern zurueck ans Ende der (inzwischen wieder
-# gewachsenen) Warteschlange, erfolgreiche werden verworfen. Gleiches Prinzip
-# wie wartendeHolen()/schreibeZurueck() im ernte-waage-agent.
+# Sendeschleife: schaut alle 0,2 s, ob etwas in der Warteschlange liegt, und
+# schickt es SOFORT (seit 2026-12-07 - vorher bis zu RETRY_INTERVALL_S
+# Verzoegerung bis zur Rueckmeldung). Nach einem Fehlschlag wird erst nach
+# RETRY_INTERVALL_S erneut versucht. Die Warteschlange wird per mv
+# "weggedreht", fehlgeschlagene Zeilen wandern ans Ende zurueck (gleiches
+# Prinzip wie im ernte-waage-agent).
+#
+# Server-Antwort (ernte-ingest, seit 2026-12-07): HTTP 200 mit
+# "ergebnis":"ok"|"fehler" und "grund" - der Server hat den Scan dafuer
+# schon sofort verarbeitet (Karte gueltig? Maschine bekannt? Kiste noch
+# offen? angemeldet?).
 sende_schleife() {
   jemals_verbunden=0
-  # Lokal gemerkt, NICHT vom Server abgefragt (es gibt noch keinen
-  # Status-Endpunkt "ist gerade eine Schicht offen?") - wird gesetzt, sobald
-  # ein P-...-Scan erfolgreich zugestellt wurde, und bleibt bis zum naechsten
-  # Neustart bestehen. Erkennt also NICHT, wenn sich dieselbe Person an
-  # einer ANDEREN Maschine anmeldet (serverseitige Ein-Maschine-Regel wuerde
-  # die hiesige Schicht dann automatisch schliessen) - bewusste
-  # Vereinfachung (Nutzer-Entscheidung 2026-10-21), siehe README.
+  # Lokal gemerkt: gesetzt bei bestaetigtem Login, geloescht bei ungueltiger
+  # Karte oder "nicht angemeldet" vom Server. Erkennt NICHT, wenn sich
+  # dieselbe Person an einer ANDEREN Maschine anmeldet (bewusste
+  # Vereinfachung, Nutzer-Entscheidung 2026-10-21, siehe README).
   angemeldet=0
+  naechste_pruefung=0
+  naechster_versuch=0
+  antwort_datei="${QUEUE_DATEI}.antwort.$$"
   led_zustand_setzen ROT
 
-  # Setzt den Dauerzustand passend zum aktuellen Verbindungs-/Anmeldestatus -
-  # an allen drei Stellen unten verwendet, die "online" bedeuten.
   led_online_zustand_anwenden() {
     if [ "$angemeldet" = "1" ]; then
       led_zustand_setzen GRUEN
@@ -251,61 +340,121 @@ sende_schleife() {
     fi
   }
 
-  while true; do
-    sleep "$RETRY_INTERVALL_S"
+  # Kein "[ ... ] && ..." - unter set -e in BusyBox-ash riskant.
+  wenn_frisch_melden() {
+    if [ "$frisch" = "1" ]; then
+      ereignis_melden "$1"
+    fi
+  }
 
-    # Reiner Erreichbarkeits-Check, unabhaengig davon ob gerade etwas in der
-    # Warteschlange liegt - sonst wuerde die LED bei leerer Warteschlange nie
-    # von ROT auf GELB wechseln (z.B. solange noch kein Scanner angeschlossen
-    # ist). -f bewusst NICHT gesetzt: ein 401/405 zaehlt hier schon als
-    # "Server erreicht", nur ein echter Verbindungsfehler ist "nicht erreicht".
-    if curl -s -o /dev/null -m 5 --head "$INGEST_URL"; then
-      jemals_verbunden=1
-      led_online_zustand_anwenden
-    elif [ "$jemals_verbunden" = "1" ]; then
+  led_offline_zustand_anwenden() {
+    if [ "$jemals_verbunden" = "1" ]; then
       led_zustand_setzen GELB_BLINKT
     else
       led_zustand_setzen ROT
     fi
+  }
 
-    [ -s "$QUEUE_DATEI" ] || continue
+  while true; do
+    jetzt="$(jetzt_s)"
 
-    abholung="${QUEUE_DATEI}.senden.$$"
-    mv "$QUEUE_DATEI" "$abholung"
-    touch "$QUEUE_DATEI"
+    # Reiner Erreichbarkeits-Check alle RETRY_INTERVALL_S, unabhaengig von
+    # der Warteschlange (sonst wechselt die LED bei leerer Warteschlange nie
+    # von ROT auf GELB). Ein 401/405 zaehlt als "Server erreicht".
+    if [ "$jetzt" -ge "$naechste_pruefung" ]; then
+      if curl -s -o /dev/null -m 5 --head "$INGEST_URL"; then
+        jemals_verbunden=1
+        led_online_zustand_anwenden
+      else
+        led_offline_zustand_anwenden
+      fi
+      naechste_pruefung=$((jetzt + RETRY_INTERVALL_S))
+    fi
 
-    while IFS= read -r zeile; do
-      [ -n "$zeile" ] || continue
-      # Kein -f mehr: wir werten den HTTP-Code selbst aus, um zwischen
-      # "dauerhaft ungueltig" (400 - z.B. Code ohne P-/K--Praefix, wird nie
-      # erfolgreich, egal wie oft wiederholt) und "vorruebergehend"
-      # (Netzwerkausfall, 5xx, falscher Token) zu unterscheiden. Ohne diese
-      # Unterscheidung blieb z.B. eine versehentlich gescannte Visitenkarte
-      # fuer immer in der Warteschlange haengen (Praxisfund 2026-10-21).
-      antwort_code="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' -X POST "$INGEST_URL" \
-          -H "Content-Type: application/json" \
-          -H "Authorization: Bearer $INGEST_TOKEN" \
-          -d "$zeile" 2>/dev/null)"
-      case "$antwort_code" in
-        2??)
-          echo "Versendet: $zeile"
-          jemals_verbunden=1
-          case "$zeile" in
-            *'"code":"P-'*) angemeldet=1 ;;
-          esac
-          led_online_zustand_anwenden
-          led_bestaetigung_blinken
-          ;;
-        400)
-          echo "Dauerhaft ungueltig (HTTP 400), verworfen statt endlos wiederholt: $zeile" >&2
-          ;;
-        *)
-          echo "Versand fehlgeschlagen (HTTP ${antwort_code:-000}), bleibt in der Warteschlange: $zeile" >&2
-          printf '%s\n' "$zeile" >> "$QUEUE_DATEI"
-          ;;
-      esac
-    done < "$abholung"
-    rm -f "$abholung"
+    if [ -s "$QUEUE_DATEI" ] && [ "$jetzt" -ge "$naechster_versuch" ]; then
+      abholung="${QUEUE_DATEI}.senden.$$"
+      mv "$QUEUE_DATEI" "$abholung"
+      touch "$QUEUE_DATEI"
+      fehlgeschlagen=0
+
+      while IFS= read -r zeile; do
+        [ -n "$zeile" ] || continue
+        case "$zeile" in
+          '{'*) epoch=0; nutzlast="$zeile" ;;
+          *) epoch="${zeile%% *}"; nutzlast="${zeile#* }" ;;
+        esac
+        frisch=0
+        if [ "$epoch" -gt 0 ] 2>/dev/null && [ $(( $(jetzt_s) - epoch )) -le "$FRISCH_S" ]; then
+          frisch=1
+        fi
+        case "$nutzlast" in
+          *'"code":"P-'*) art=login ;;
+          *) art=kiste ;;
+        esac
+
+        rm -f "$antwort_datei"
+        antwort_code="$(curl -sS -m 10 -o "$antwort_datei" -w '%{http_code}' -X POST "$INGEST_URL" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $INGEST_TOKEN" \
+            -d "$nutzlast" 2>/dev/null || true)"
+        antwort="$(cat "$antwort_datei" 2>/dev/null || true)"
+        grund="$(printf '%s' "$antwort" | sed -n 's/.*"grund":"\([a-z_]*\)".*/\1/p')"
+
+        case "$antwort_code" in
+          2??)
+            jemals_verbunden=1
+            case "$antwort" in
+              *'"ergebnis":"fehler"'*)
+                echo "Versendet, aber abgelehnt ($grund): $nutzlast" >&2
+                case "$grund" in
+                  karte_*|nicht_angemeldet) angemeldet=0 ;;
+                esac
+                wenn_frisch_melden FEHLER
+                ;;
+              *)
+                echo "Versendet: $nutzlast"
+                if [ "$art" = "login" ]; then
+                  angemeldet=1
+                  wenn_frisch_melden OK_LOGIN
+                else
+                  wenn_frisch_melden OK_KISTE
+                fi
+                ;;
+            esac
+            led_online_zustand_anwenden
+            ;;
+          400)
+            # Dauerhaft ungueltig (z.B. Visitenkarte ohne P-/K-Praefix) -
+            # verwerfen statt endlos wiederholen (Praxisfund 2026-10-21).
+            echo "Dauerhaft ungueltig (HTTP 400), verworfen: $nutzlast" >&2
+            wenn_frisch_melden FEHLER
+            ;;
+          000|5??)
+            # Kein Netz / Server gestoert: Scan bleibt gespeichert -> ruhiges
+            # Signal, spaeter still nachreichen (epoch 0).
+            echo "Versand fehlgeschlagen (HTTP $antwort_code), bleibt in der Warteschlange: $nutzlast" >&2
+            printf '0 %s\n' "$nutzlast" >> "$QUEUE_DATEI"
+            fehlgeschlagen=1
+            wenn_frisch_melden OFFLINE
+            if [ "$antwort_code" = "000" ]; then led_offline_zustand_anwenden; fi
+            ;;
+          *)
+            # z.B. 401 falscher Token: bleibt gespeichert (Token kann
+            # korrigiert werden), ist aber ein echter Fehler.
+            echo "Versand fehlgeschlagen (HTTP $antwort_code), bleibt in der Warteschlange: $nutzlast" >&2
+            printf '0 %s\n' "$nutzlast" >> "$QUEUE_DATEI"
+            fehlgeschlagen=1
+            wenn_frisch_melden FEHLER
+            ;;
+        esac
+      done < "$abholung"
+      rm -f "$abholung" "$antwort_datei"
+      if [ "$fehlgeschlagen" = "1" ]; then
+        naechster_versuch=$(( $(jetzt_s) + RETRY_INTERVALL_S ))
+      fi
+    fi
+
+    usleep 200000
   done
 }
 
@@ -313,6 +462,14 @@ sende_schleife &
 SENDE_PID=$!
 led_schleife &
 LED_PID=$!
-trap 'kill "$SENDE_PID" "$LED_PID" 2>/dev/null' EXIT INT TERM
+# Beim Beenden: Kindprozesse stoppen und den Piepser sicher ausschalten
+# (sonst piept er weiter, falls led_schleife mitten in einem Ton beendet
+# wurde). Rot an = "Agent laeuft nicht".
+aufraeumen() {
+  kill "$SENDE_PID" "$LED_PID" 2>/dev/null || true
+  led_farbe 1 0 0
+}
+trap 'aufraeumen; exit 0' INT TERM
+trap 'aufraeumen' EXIT
 
 lese_schleife
