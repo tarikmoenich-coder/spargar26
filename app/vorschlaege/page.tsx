@@ -1,6 +1,8 @@
 "use client";
 
-// Vorschläge (nur Admin): alles, was über die Glühbirne "Änderung
+// Vorschläge: Admin sieht alles (unten); jeder andere Nutzer nur seine eigenen
+// (components/EigeneVorschlaege.tsx, Nutzer 2026-12-10).
+// Admin-Ansicht: alles, was über die Glühbirne "Änderung
 // vorschlagen" eingereicht wurde (components/VorschlagKnopf.tsx, Nutzer
 // 2026-11-26). Seite, Text, Bildschirmfoto mit Markierungen, wer und wann;
 // Status zum Abarbeiten und eine eigene Notiz.
@@ -14,8 +16,9 @@ import { istAdmin as istAdminProfil } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import EmptyState from "@/components/EmptyState";
 import { ARTEN } from "@/components/VorschlagKnopf";
+import EigeneVorschlaege from "@/components/EigeneVorschlaege";
 
-type Status = "offen" | "in_arbeit" | "erledigt" | "abgelehnt";
+type Status = "offen" | "in_arbeit" | "erledigt" | "abgelehnt" | "storniert";
 type Art = "fehler" | "aenderung" | "neu";
 type Vorschlag = {
   id: number;
@@ -35,6 +38,7 @@ const STATUS: { wert: Status; label: string; klasse: string }[] = [
   { wert: "in_arbeit", label: "in Arbeit", klasse: "badge-info" },
   { wert: "erledigt", label: "erledigt", klasse: "badge-ok" },
   { wert: "abgelehnt", label: "abgelehnt", klasse: "badge-neutral" },
+  { wert: "storniert", label: "storniert (vom Nutzer)", klasse: "badge-neutral" },
 ];
 
 export default function VorschlaegePage() {
@@ -77,7 +81,7 @@ export default function VorschlaegePage() {
 
   async function aendern(id: number, teil: Partial<Vorschlag>) {
     const daten: Partial<Vorschlag> = { ...teil };
-    if (teil.status) daten.erledigt_am = teil.status === "erledigt" || teil.status === "abgelehnt" ? new Date().toISOString() : null;
+    if (teil.status) daten.erledigt_am = ["erledigt", "abgelehnt", "storniert"].includes(teil.status) ? new Date().toISOString() : null;
     const { error } = await getSupabaseClient().from("verbesserungsvorschlag").update(daten).eq("id", id);
     if (error) return setFehler(error.message);
     setListe((l) => l.map((v) => (v.id === id ? { ...v, ...daten } : v)));
@@ -200,7 +204,8 @@ export default function VorschlaegePage() {
     }
   }
 
-  if (!profilLaedt && !istAdmin) return <p className="text-sm text-neutral-600">Nur für Admin.</p>;
+  if (profilLaedt) return null;
+  if (!istAdmin) return <EigeneVorschlaege />;
 
   return (
     <div className="flex flex-col gap-4">

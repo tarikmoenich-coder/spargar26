@@ -5,7 +5,8 @@
 // der aktuellen Ansicht (ohne den Knopf), dann ein Fenster mit Textfeld und
 // dem Foto, auf dem man malen und Text setzen kann. Gespeichert wird in
 // verbesserungsvorschlag (Seite automatisch, wer/wann über die Datenbank);
-// lesen kann das nur Admin unter /vorschlaege.
+// lesen kann das nur Admin unter /vorschlaege; jeder sieht dort seine eigenen
+// (components/EigeneVorschlaege.tsx).
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -325,11 +326,9 @@ function Knopf() {
               </button>
               <span className="text-xs text-neutral-500">{t("vorschlag.datenschutz")}</span>
               {fehler && <span className="text-sm text-beere-600">{fehler}</span>}
-              {istAdmin && (
-                <Link href="/vorschlaege" className="ml-auto text-sm text-emerald-700 underline" onClick={() => setOffen(false)}>
-                  {t("vorschlag.alle")}
-                </Link>
-              )}
+              <Link href="/vorschlaege" className="ml-auto text-sm text-emerald-700 underline" onClick={() => setOffen(false)}>
+                {istAdmin ? t("vorschlag.alle") : t("vorschlag.meine.link")}
+              </Link>
             </div>
           </div>
         </div>
