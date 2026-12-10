@@ -163,7 +163,7 @@ const items: NavItem[] = [
     icon: History,
   },
   {
-    // Glühbirnen-Vorschläge aller Nutzer (nur Admin), Nutzer 2026-11-26
+    // Glühbirnen-Vorschläge: Admin alle, sonst nur die eigenen (Nutzer 2026-11-26/12-10)
     href: "/vorschlaege",
     label: "Vorschläge",
     icon: Lightbulb,

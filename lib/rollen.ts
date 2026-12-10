@@ -226,7 +226,8 @@ export const MENUE_RECHTE: Record<string, string[]> = {
 export function darfMenue(profile: ProfilLike, href: string): boolean {
   switch (href) {
     case "/vorschlaege":
-      return istAdmin(profile);
+      // Admin: alle; jeder andere angemeldete Nutzer: nur seine eigenen (Nutzer 2026-12-10)
+      return rollenVon(profile).length > 0;
     case "/vertrieb":
       // Vertriebsplanung gibt es nur im Bereich Vertrieb
       return bereicheFuer(profile, "vertrieb.planung:L", "vertrieb.huetten:L", "vertrieb.kontrolle:L").includes("VT");
