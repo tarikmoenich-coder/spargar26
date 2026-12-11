@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ladeAlleSeiten } from "@/lib/ladeAlle";
 import { satzFuerJahr } from "@/lib/satzFuerJahr";
@@ -122,22 +123,49 @@ function ZeilenAktionen({
   onBeschaeftigung: () => void;
   zeigeStatuswechsel: boolean;
 }) {
-  const [offen, setOffen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  // Menü schwebt über der Seite (Portal, position: fixed) - Vorschläge #6/#10
+  // 2026-12-11: in der Zeile lag es bei Inaktiven (opacity) unter der
+  // nächsten Zeile, und im waagerecht scrollbaren Tabellenbereich würde es
+  // abgeschnitten.
+  const [pos, setPos] = useState<{ top: number; right: number; oben: boolean } | null>(null);
+  const offen = pos !== null;
+  const knopfRef = useRef<HTMLButtonElement>(null);
+  const menueRef = useRef<HTMLDivElement>(null);
+
+  function umschalten() {
+    if (offen) return setPos(null);
+    const r = knopfRef.current?.getBoundingClientRect();
+    if (!r) return;
+    // nach oben aufklappen, wenn unten kein Platz ist
+    const oben = window.innerHeight - r.bottom < 220 && r.top > 220;
+    setPos({ top: oben ? r.top - 4 : r.bottom + 4, right: Math.max(8, window.innerWidth - r.right), oben });
+  }
 
   useEffect(() => {
     if (!offen) return;
-    function aussenKlick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOffen(false);
-      }
+    function aussenKlick(e: MouseEvent | TouchEvent) {
+      const ziel = e.target as Node;
+      if (menueRef.current?.contains(ziel) || knopfRef.current?.contains(ziel)) return;
+      setPos(null);
     }
+    const zu = () => setPos(null);
+    const taste = (e: KeyboardEvent) => e.key === "Escape" && setPos(null);
     document.addEventListener("mousedown", aussenKlick);
-    return () => document.removeEventListener("mousedown", aussenKlick);
+    document.addEventListener("touchstart", aussenKlick);
+    window.addEventListener("scroll", zu, true);
+    window.addEventListener("resize", zu);
+    document.addEventListener("keydown", taste);
+    return () => {
+      document.removeEventListener("mousedown", aussenKlick);
+      document.removeEventListener("touchstart", aussenKlick);
+      window.removeEventListener("scroll", zu, true);
+      window.removeEventListener("resize", zu);
+      document.removeEventListener("keydown", taste);
+    };
   }, [offen]);
 
   return (
-    <div ref={ref} className="relative flex items-center gap-1">
+    <div className="flex items-center gap-1">
       <button
         type="button"
         className="btn-secondary text-xs"
@@ -149,17 +177,23 @@ function ZeilenAktionen({
         type="button"
         className="btn-secondary px-2 text-xs"
         aria-label="Weitere Aktionen"
-        onClick={() => setOffen((v) => !v)}
+        aria-expanded={offen}
+        ref={knopfRef}
+        onClick={umschalten}
       >
         ⋮
       </button>
-      {offen && (
-        <div className="absolute right-0 top-full z-20 mt-1 flex w-48 flex-col overflow-hidden rounded border border-linie bg-white py-1 shadow-md">
+      {pos && createPortal(
+        <div
+          ref={menueRef}
+          style={{ position: "fixed", right: pos.right, ...(pos.oben ? { bottom: window.innerHeight - pos.top } : { top: pos.top }) }}
+          className="z-[60] flex w-48 flex-col overflow-hidden rounded border border-linie bg-white py-1 shadow-md"
+        >
           <button
             type="button"
             className="px-3 py-1.5 text-left text-sm hover:bg-sand"
             onClick={() => {
-              setOffen(false);
+              setPos(null);
               onToggleAktiv();
             }}
           >
@@ -170,7 +204,7 @@ function ZeilenAktionen({
               type="button"
               className="px-3 py-1.5 text-left text-sm hover:bg-sand"
               onClick={() => {
-                setOffen(false);
+                setPos(null);
                 onStatuswechsel();
               }}
             >
@@ -181,7 +215,7 @@ function ZeilenAktionen({
             type="button"
             className="px-3 py-1.5 text-left text-sm hover:bg-sand"
             onClick={() => {
-              setOffen(false);
+              setPos(null);
               onDokumente();
             }}
           >
@@ -191,7 +225,7 @@ function ZeilenAktionen({
             type="button"
             className="px-3 py-1.5 text-left text-sm hover:bg-sand"
             onClick={() => {
-              setOffen(false);
+              setPos(null);
               onBeschaeftigung();
             }}
           >
@@ -202,10 +236,12 @@ function ZeilenAktionen({
             href={`/personalstammkarte?id=${emp.id}`}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() => setPos(null)}
           >
             Stammkarte
           </a>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -1746,6 +1782,9 @@ export default function MitarbeiterPage() {
       {loading ? (
         <p className="text-neutral-500">Lädt…</p>
       ) : (
+        // eigener Scrollbereich: 15 Spalten passen nicht aufs Telefon - ohne
+        // ihn wurde die ganze Seite herausgezoomt (Vorschlag #10)
+        <div className="overflow-x-auto">
         <table>
           <thead>
             <tr>
@@ -1934,6 +1973,7 @@ export default function MitarbeiterPage() {
             })}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );
