@@ -529,7 +529,30 @@ export default function AnbauErdbeerenPage() {
                       <td>{formatZahlDE(u.anzahl_pflanzen)}</td>
                       <td>{u.flaeche_brutto_ha != null ? formatZahlDE(u.flaeche_brutto_ha) : "—"}</td>
                       <td>{formatZahlDE(u.netto_ha)}</td>
-                      <td className="text-sm">{u.sorten ?? "—"}</td>
+                      <td className="text-sm">
+                        {/* Pflanzen je Sorte aus den Tunneln (Vorschlag #8, 2026-12-11) */}
+                        {(() => {
+                          const jeSorte = new Map<string, number>();
+                          for (const r of abschnitte[u.anbau_id] ?? []) {
+                            const sorte = r.sorte?.trim();
+                            if (!sorte) continue;
+                            const n = Math.round((r.reihenlaenge_m ?? 0) * (r.reihen_anzahl ?? 0) * (r.pflanzen_pro_lfm ?? 0));
+                            jeSorte.set(sorte, (jeSorte.get(sorte) ?? 0) + n);
+                          }
+                          if (jeSorte.size === 0) return u.sorten ?? "—";
+                          return (
+                            <span className="flex flex-col">
+                              {[...jeSorte.entries()]
+                                .sort((x, y) => y[1] - x[1])
+                                .map(([sorte, n]) => (
+                                  <span key={sorte} className="whitespace-nowrap">
+                                    {sorte} <span className="tabular-nums text-neutral-500">{formatZahlDE(n)}</span>
+                                  </span>
+                                ))}
+                            </span>
+                          );
+                        })()}
+                      </td>
                       <td className="text-xs">
                         {u.erntefenster_von || u.erntefenster_bis
                           ? `${formatDatumDE(u.erntefenster_von)} – ${formatDatumDE(u.erntefenster_bis)}`

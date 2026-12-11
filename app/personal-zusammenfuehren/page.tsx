@@ -107,6 +107,8 @@ function PersonWahl({
   );
 }
 
+const paarSchluessel = (x: string, y: string) => [x, y].sort().join("|");
+
 export default function PersonalZusammenfuehrenPage() {
   const { profile } = useProfile();
   const darf = hatRecht(profile, "personal.verwaltung:S");
@@ -121,7 +123,11 @@ export default function PersonalZusammenfuehrenPage() {
   const [laeuft, setLaeuft] = useState(false);
   const [meldung, setMeldung] = useState<{ ok: boolean; text: string } | null>(null);
   const [nurSichere, setNurSichere] = useState(false);
+  // "keine Dublette" dauerhaft (Vorschlag #26, Migration 2026-12-11b):
+  // Schlüssel = beide IDs sortiert, unabhängig von der Reihenfolge im Paar
   const [ausgeblendet, setAusgeblendet] = useState<Set<string>>(new Set());
+  const [zeigeAusgeblendete, setZeigeAusgeblendete] = useState(false);
+  const [dublettenFehler, setDublettenFehler] = useState<string | null>(null);
 
   const laden = useCallback(async () => {
     setLaedt(true);
@@ -134,8 +140,28 @@ export default function PersonalZusammenfuehrenPage() {
         .range(von, bis)
     );
     setPersonen(p);
+    const { data: kd, error: kdFehler } = await supabase.from("personal_keine_dublette").select("employee_a, employee_b");
+    // ohne Migration 2026-12-11b: Tabelle fehlt -> wie bisher nur bis zum Neuladen
+    if (!kdFehler) setAusgeblendet(new Set(((kd as { employee_a: string; employee_b: string }[]) ?? []).map((x) => paarSchluessel(x.employee_a, x.employee_b))));
     setLaedt(false);
   }, []);
+
+  async function keineDublette(x: string, y: string) {
+    const [ea, eb] = [x, y].sort();
+    setAusgeblendet((alt) => new Set(alt).add(paarSchluessel(x, y)));
+    const { error } = await getSupabaseClient().from("personal_keine_dublette").insert({ employee_a: ea, employee_b: eb });
+    setDublettenFehler(error && error.code !== "23505" ? `Nicht dauerhaft gespeichert: ${error.message}` : null);
+  }
+  async function dochDublette(x: string, y: string) {
+    const [ea, eb] = [x, y].sort();
+    const { error } = await getSupabaseClient().from("personal_keine_dublette").delete().eq("employee_a", ea).eq("employee_b", eb);
+    if (error) return setDublettenFehler(error.message);
+    setAusgeblendet((alt) => {
+      const neu = new Set(alt);
+      neu.delete(paarSchluessel(x, y));
+      return neu;
+    });
+  }
   useEffect(() => {
     if (darf) laden();
   }, [darf, laden]);
@@ -181,8 +207,9 @@ export default function PersonalZusammenfuehrenPage() {
 
   const paare = useMemo(() => dublettenFinden(personen), [personen]);
   const sichtbarePaare = paare.filter(
-    (p) => (!nurSichere || p.sicher) && !ausgeblendet.has(`${p.a.id}|${p.b.id}`)
+    (p) => (!nurSichere || p.sicher) && (zeigeAusgeblendete || !ausgeblendet.has(paarSchluessel(p.a.id, p.b.id)))
   );
+  const anzahlAusgeblendet = paare.filter((p) => ausgeblendet.has(paarSchluessel(p.a.id, p.b.id))).length;
 
   // Vorschlag, wer bleibt: ohne "-alt"/Firmenzusatz, dann mit mehr Daten
   function vorschlag(x: Person, y: Person): "a" | "b" {
@@ -425,9 +452,18 @@ export default function PersonalZusammenfuehrenPage() {
           </label>
         </div>
         <p className="text-neutral-500">
-          Statuswechsel (1234 → 1234a) werden nicht vorgeschlagen. „Keine Dublette“ blendet ein Paar bis zum Neuladen
-          aus.
+          Statuswechsel (1234 → 1234a) werden nicht vorgeschlagen. „Keine Dublette“ blendet ein Paar dauerhaft aus.
+          {anzahlAusgeblendet > 0 && (
+            <>
+              {" "}
+              <label className="ml-1 inline-flex items-center gap-1">
+                <input type="checkbox" checked={zeigeAusgeblendete} onChange={(e) => setZeigeAusgeblendete(e.target.checked)} />
+                {anzahlAusgeblendet} ausgeblendete anzeigen
+              </label>
+            </>
+          )}
         </p>
+        {dublettenFehler && <p className="text-beere-600">{dublettenFehler}</p>}
         <div className="max-h-[32rem] overflow-auto">
           <table>
             <thead>
@@ -440,7 +476,7 @@ export default function PersonalZusammenfuehrenPage() {
             </thead>
             <tbody>
               {sichtbarePaare.map((p) => (
-                <tr key={`${p.a.id}|${p.b.id}`}>
+                <tr key={`${p.a.id}|${p.b.id}`} className={ausgeblendet.has(paarSchluessel(p.a.id, p.b.id)) ? "text-neutral-400" : ""}>
                   <td>
                     {p.a.personal_nr} · {p.a.name}, {p.a.vorname}
                   </td>
@@ -456,13 +492,15 @@ export default function PersonalZusammenfuehrenPage() {
                     >
                       ansehen
                     </button>{" "}
-                    <button
-                      type="button"
-                      className="text-neutral-500 underline"
-                      onClick={() => setAusgeblendet((alt) => new Set(alt).add(`${p.a.id}|${p.b.id}`))}
-                    >
-                      keine Dublette
-                    </button>
+                    {ausgeblendet.has(paarSchluessel(p.a.id, p.b.id)) ? (
+                      <button type="button" className="text-neutral-500 underline" onClick={() => dochDublette(p.a.id, p.b.id)}>
+                        wieder einblenden
+                      </button>
+                    ) : (
+                      <button type="button" className="text-neutral-500 underline" onClick={() => keineDublette(p.a.id, p.b.id)}>
+                        keine Dublette
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

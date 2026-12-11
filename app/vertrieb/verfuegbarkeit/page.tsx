@@ -268,7 +268,11 @@ export default function VertriebVerfuegbarkeitPage() {
   }
 
   async function fuehrerscheinSetzen(p: Person, wert: boolean) {
-    const { error } = await getSupabaseClient().from("employees").update({ fuehrerschein_b: wert }).eq("id", p.id);
+    // Springer sind Landwirtschafts-Personal: deren Stammsatz darf der Vertrieb
+    // nicht ändern, nur den Haken über eine eigene Funktion (Vorschlag #28)
+    const { error } = p.springer
+      ? await getSupabaseClient().rpc("vt_springer_fuehrerschein_setzen", { p_id: p.id, p_wert: wert })
+      : await getSupabaseClient().from("employees").update({ fuehrerschein_b: wert }).eq("id", p.id);
     return fehlerOderNeu(error);
   }
 
@@ -483,7 +487,7 @@ export default function VertriebVerfuegbarkeitPage() {
                         <span className="text-emerald-700" title="Führerschein-Kopie liegt in der Personalakte">
                           ✓ Kopie
                         </span>
-                      ) : darfPflegen && !p.springer ? (
+                      ) : darfPflegen ? (
                         <label className="inline-flex items-center gap-1" title="Planungsangabe, bis die Führerschein-Kopie in der Personalakte ist">
                           <input type="checkbox" checked={!!p.fuehrerschein_b} onChange={(e) => fuehrerscheinSetzen(p, e.target.checked)} />
                           {fsStatus === "angegeben" && <span className="text-xs text-amber-700">angegeben</span>}

@@ -52,6 +52,24 @@ interface FestZeile {
   praemie: number;
   fehlbetrag: number;
   gruppenanteil: boolean;
+  gruppe: string | null;
+  lohnanspruch: number | null;
+}
+
+// Kennzahlen wie in der Tagesliste (Vorschlag #7, 2026-12-11):
+// Anteil der Personen mit Prämie und Prämienquote = Prämie ÷ Lohnanspruch
+function Kennzahlen({ personen }: { personen: { praemie: number; lohn: number }[] }) {
+  if (personen.length === 0) return null;
+  const mit = personen.filter((p) => p.praemie > 0).length;
+  const lohn = personen.reduce((a, p) => a + p.lohn, 0);
+  const pr = personen.reduce((a, p) => a + p.praemie, 0);
+  return (
+    <span className="text-neutral-700">
+      {" "}
+      · Anteil mit Prämie <b>{formatMenge((mit / personen.length) * 100, 0)} %</b> ({mit} von {personen.length}) · Prämienquote{" "}
+      <b>{lohn ? `${formatMenge((pr / lohn) * 100, 1)} %` : "—"}</b>
+    </span>
+  );
 }
 
 const katText = (k: number | null) => (k === null ? "—" : formatMenge(Number(k), Number(k) % 1 ? 1 : 0));
@@ -237,6 +255,9 @@ export default function SpargelFreigabe({ darfFreigeben, namen }: { darfFreigebe
           <p className="text-sm text-neutral-600">
             Freigegeben am {formatDatumDE(freigabe.freigegeben_am.slice(0, 10))} von {nutzer[freigabe.freigegeben_von ?? ""] ?? "—"} ·{" "}
             {freigabe.zeilen} Zeilen · Prämie {formatEuro(freigabe.praemie)}
+            <Kennzahlen
+              personen={fest.filter((z) => !z.gruppe).map((z) => ({ praemie: Number(z.praemie) || 0, lohn: Number(z.lohnanspruch) || 0 }))}
+            />
           </p>
           {(nachzuegler[datum] ?? 0) > 0 && (
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -376,6 +397,12 @@ export default function SpargelFreigabe({ darfFreigeben, namen }: { darfFreigebe
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm text-neutral-600">
               {gerechnet.length} Zeilen · Prämie {formatEuro(summe)}
+              <Kennzahlen
+                personen={gerechnet.map((g) => ({
+                  praemie: g.praemie ?? 0,
+                  lohn: (g.s ?? 0) * Number(g.z.stundensatz ?? 0),
+                }))}
+              />
               {offen > 0 && <span className="ml-2 text-amber-800">· {offen} zu klären</span>}
             </span>
             {darfFreigeben && (
