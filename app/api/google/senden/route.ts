@@ -5,6 +5,7 @@
 // Recht: Vertriebsplanung schreiben.
 import { heuteBerlin, nutzerClient, standortAendern, zugriffstoken } from "@/lib/googleServer";
 import { googleSollBerechnen, sollZuGoogle } from "@/lib/googleAbgleich";
+import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import type { VtFeiertag, VtStand, VtStandSaison, VtStandZeit, VtTagAenderung } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -23,10 +24,12 @@ export async function POST(request: Request) {
   const sb = n.sb;
   const [s, z, ss, f, a] = await Promise.all([
     sb.from("vt_stand").select("*").in("id", ids),
-    sb.from("vt_stand_zeit").select("*").in("stand_id", ids),
+    // seitenweise: PostgREST liefert je Abfrage höchstens 1000 Zeilen - sonst
+    // fehlen bei vielen Ständen Wochentage und Google bekäme falsche Zeiten
+    ladeAlleMitFehler<VtStandZeit>((von, bis) => sb.from("vt_stand_zeit").select("*").in("stand_id", ids).order("id").range(von, bis)),
     sb.from("vt_stand_saison").select("*").in("stand_id", ids).in("saison_jahr", [jahr, jahr + 1]),
     sb.from("vt_feiertag").select("*").gte("datum", heute),
-    sb.from("vt_tag_aenderung").select("*").in("stand_id", ids).gte("datum", heute),
+    ladeAlleMitFehler<VtTagAenderung>((von, bis) => sb.from("vt_tag_aenderung").select("*").in("stand_id", ids).gte("datum", heute).order("id").range(von, bis)),
   ]);
   const err = s.error ?? z.error ?? ss.error ?? f.error ?? a.error;
   if (err) return Response.json({ error: err.message }, { status: 500 });

@@ -48,6 +48,7 @@ export const STATUS_TEXT: Record<GoogleStatus, string> = {
 };
 // Ohne eingetragenen Schluss werden Sondertage so weit im Voraus berechnet
 const SONDERTAGE_VORAUS_TAGE = 120;
+export const OHNE_EROEFFNUNG = "noch keine Eröffnung eingetragen";
 
 function plusTage(datum: string, n: number): string {
   const d = new Date(`${datum}T12:00:00Z`);
@@ -95,7 +96,8 @@ export function googleSollBerechnen(o: {
   if (offen) statusGrund = s?.schluss ? `Saison bis ${datumKurz(s.schluss)}` : "kein Schluss eingetragen";
   else if (s?.eroeffnung && heute < s.eroeffnung) statusGrund = `öffnet am ${datumKurz(s.eroeffnung)}`;
   else if (s?.schluss && heute > s.schluss) statusGrund = `Saison seit ${datumKurz(plusTage(s.schluss, 1))} beendet`;
-  else statusGrund = "keine Eröffnung eingetragen";
+  // Nutzer-Rückmeldung 2026-12-08: "geschlossen" wirkte wie ein Fehler
+  else statusGrund = OHNE_EROEFFNUNG;
 
   let naechsterWechsel: GoogleSollInfo["naechsterWechsel"] = null;
   if (offen && s?.schluss) {
