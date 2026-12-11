@@ -15,7 +15,7 @@ import type {
 } from "@/lib/types";
 import LohnTabs from "@/components/LohnTabs";
 import PageHeader from "@/components/PageHeader";
-import { HandCoins } from "lucide-react";
+import { Ban, FileText, HandCoins, Landmark, Pencil, Printer, X } from "lucide-react";
 import { erzeugeSepaXml, sepaDateiHerunterladen } from "@/lib/sepa";
 
 import { darf } from "@/lib/rollen";
@@ -1462,49 +1462,60 @@ export default function VorschuessePage() {
                       ""
                     )}
                   </td>
-                  <td className="flex gap-2">
+                  {/* Symbole statt Wörter (Vorschlag #19, 2026-12-11) - Text als Tooltip */}
+                  <td className="flex gap-1.5 whitespace-nowrap">
                     {canSeeDetails && a.beleg_storage_path && (
                       <button
-                        className="btn-secondary text-xs"
+                        className="btn-secondary px-2 py-1"
                         onClick={() => belegAnsehen(a.beleg_storage_path!)}
+                        title="Beleg ansehen"
+                        aria-label="Beleg ansehen"
                       >
-                        Beleg ansehen
+                        <FileText className="h-4 w-4" />
                       </button>
                     )}
                     {canSeeDetails && (
                       <button
-                        className="btn-secondary text-xs"
+                        className="btn-secondary px-2 py-1"
                         onClick={() => belegDrucken(a)}
+                        title="Drucken"
+                        aria-label="Drucken"
                       >
-                        Drucken
+                        <Printer className="h-4 w-4" />
                       </button>
                     )}
                     {canWrite && !a.storniert && (
                       <button
-                        className="btn-secondary text-xs"
+                        className="btn-secondary px-2 py-1"
                         onClick={() => toggleBearbeiten(a)}
+                        title={bearbeitenAdvanceId === a.id ? "Bearbeiten schließen" : "Bearbeiten"}
+                        aria-label={bearbeitenAdvanceId === a.id ? "Bearbeiten schließen" : "Bearbeiten"}
                       >
-                        {bearbeitenAdvanceId === a.id ? "Schließen" : "Bearbeiten"}
+                        {bearbeitenAdvanceId === a.id ? <X className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
                       </button>
                     )}
                     {canWrite && !a.storniert && a.zahlungsart === "BÜ" && (
                       <button
-                        className="btn-secondary text-xs"
+                        className="btn-secondary px-2 py-1"
                         onClick={() => {
                           setSepaFehler(null);
                           setSepaListeDatum(heuteIsoDatum());
                           setSepaListeId(sepaListeId === a.id ? null : a.id);
                         }}
+                        title={sepaExporte[a.id] ? "SEPA-Datei erneut erzeugen" : "SEPA-Datei erzeugen"}
+                        aria-label={sepaExporte[a.id] ? "SEPA-Datei erneut erzeugen" : "SEPA-Datei erzeugen"}
                       >
-                        {sepaExporte[a.id] ? "SEPA erneut" : "SEPA-Datei"}
+                        <Landmark className="h-4 w-4" />
                       </button>
                     )}
                     {canWrite && !a.storniert && (
                       <button
-                        className="btn-danger text-xs"
+                        className="btn-danger px-2 py-1"
                         onClick={() => storno(a)}
+                        title="Stornieren"
+                        aria-label="Stornieren"
                       >
-                        Stornieren
+                        <Ban className="h-4 w-4" />
                       </button>
                     )}
                   </td>
