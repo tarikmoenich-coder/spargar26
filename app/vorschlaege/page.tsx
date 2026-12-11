@@ -32,6 +32,7 @@ type Vorschlag = {
   status: Status;
   admin_notiz: string | null;
   erledigt_am: string | null;
+  antwort: string | null; // sieht der Ersteller (Nutzer 2026-12-11)
 };
 const STATUS: { wert: Status; label: string; klasse: string }[] = [
   { wert: "offen", label: "offen", klasse: "badge-warn" },
@@ -197,6 +198,18 @@ export default function VorschlaegePage() {
       a.download = `spargar-vorschlaege-${new Date().toISOString().slice(0, 10)}.zip`;
       a.click();
       URL.revokeObjectURL(url);
+      // Was exportiert wird, wird bearbeitet (Nutzer 2026-12-11): offene
+      // Vorschläge im ZIP stehen danach auf "in Arbeit".
+      const offeneIds = sichtbar.filter((v) => v.status === "offen").map((v) => v.id);
+      if (offeneIds.length) {
+        const { error } = await getSupabaseClient()
+          .from("verbesserungsvorschlag")
+          .update({ status: "in_arbeit", erledigt_am: null })
+          .in("id", offeneIds)
+          .eq("status", "offen");
+        if (error) setFehler(`ZIP erstellt, aber Status nicht geändert: ${error.message}`);
+        else setListe((l) => l.map((v) => (offeneIds.includes(v.id) ? { ...v, status: "in_arbeit", erledigt_am: null } : v)));
+      }
     } catch (e) {
       setFehler(`ZIP konnte nicht erstellt werden: ${(e as Error).message}`);
     } finally {
@@ -219,7 +232,7 @@ export default function VorschlaegePage() {
             className="btn-secondary"
             disabled={zipLaeuft || sichtbar.length === 0}
             onClick={zipHerunterladen}
-            title="Die gerade angezeigten Vorschläge mit Bildern als ZIP - z.B. für einen Update-Plan"
+            title="Die gerade angezeigten Vorschläge mit Bildern als ZIP - z.B. für einen Update-Plan. Offene stehen danach auf „in Arbeit“."
           >
             <Download className="h-4 w-4" />
             {zipLaeuft ? "Erstelle ZIP …" : `Als ZIP herunterladen (${sichtbar.length})`}
@@ -259,6 +272,7 @@ export default function VorschlaegePage() {
             <div key={v.id} className="card flex flex-col gap-3 md:flex-row">
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-mono font-semibold text-neutral-900">#{v.id}</span>
                   <span className={`rounded px-1.5 font-semibold ${v.art === "fehler" ? "bg-beere-100 text-beere-800" : v.art === "neu" ? "bg-violet-100 text-violet-800" : "bg-sand-200"}`}>
                     {(() => {
                       const a = ARTEN.find((x) => x.wert === v.art);
@@ -298,7 +312,7 @@ export default function VorschlaegePage() {
                   </select>
                   <input
                     className="min-w-60 flex-1"
-                    placeholder="eigene Notiz (z.B. erledigt in …)"
+                    placeholder="interne Notiz (z.B. erledigt in …)"
                     defaultValue={v.admin_notiz ?? ""}
                     onBlur={(e) => e.target.value !== (v.admin_notiz ?? "") && aendern(v.id, { admin_notiz: e.target.value || null })}
                   />
@@ -306,6 +320,20 @@ export default function VorschlaegePage() {
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
+                {(v.status === "erledigt" || v.status === "abgelehnt" || v.antwort) && (
+                  <label className="flex flex-col gap-1 text-sm">
+                    <span className="text-neutral-600">
+                      Antwort an {v.erstellt_von ? namen.get(v.erstellt_von) ?? "den Ersteller" : "den Ersteller"}{" "}
+                      <span className="text-neutral-400">(erscheint bei „Meine Vorschläge“; die Notiz oben bleibt intern)</span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      placeholder="z.B. was das Problem war und wie es behoben wurde"
+                      defaultValue={v.antwort ?? ""}
+                      onBlur={(e) => e.target.value.trim() !== (v.antwort ?? "") && aendern(v.id, { antwort: e.target.value.trim() || null })}
+                    />
+                  </label>
+                )}
               </div>
               {v.screenshot && (
                 <button className="shrink-0 self-start" onClick={() => setBild(v.screenshot)} title="Bildschirmfoto groß ansehen">

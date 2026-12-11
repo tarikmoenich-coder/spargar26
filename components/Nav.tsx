@@ -31,7 +31,7 @@ import {
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
 import { SPRACHEN, uebersetzung, type Sprache, type TKey } from "@/lib/i18n";
-import { rollenVon, darfMenue } from "@/lib/rollen";
+import { rollenVon, darfMenue, istAdmin } from "@/lib/rollen";
 import { useRollen } from "@/lib/useRollen";
 import { useBereiche } from "@/lib/useBereiche";
 
@@ -207,6 +207,41 @@ export default function Nav() {
     setAusgeblendet(profile?.menue_ausgeblendet ?? []);
   }, [profile?.menue_ausgeblendet]);
 
+  // Grüner Zähler (Nutzer 2026-12-11): eigene Vorschläge, die erledigt bzw.
+  // beantwortet wurden und noch nicht angesehen sind. Nicht für Admin - der
+  // erledigt sie selbst. Ohne die Migration 2026-12-11 liefert die Funktion
+  // einen Fehler -> Zähler bleibt 0.
+  const nichtAdmin = !!profile && !istAdmin(profile);
+  const [neuErledigt, setNeuErledigt] = useState(0);
+  useEffect(() => {
+    if (!nichtAdmin) {
+      setNeuErledigt(0);
+      return;
+    }
+    let abgebrochen = false;
+    getSupabaseClient()
+      .rpc("meine_vorschlaege_neu_erledigt")
+      .then(({ data, error }) => {
+        if (!abgebrochen) setNeuErledigt(error ? 0 : Number(data) || 0);
+      });
+    const gesehen = () => setNeuErledigt(0);
+    window.addEventListener("vorschlaege-gesehen", gesehen);
+    return () => {
+      abgebrochen = true;
+      window.removeEventListener("vorschlaege-gesehen", gesehen);
+    };
+  }, [nichtAdmin, pathname]);
+  const zaehlerPunkt = (anzahl: number) =>
+    anzahl > 0 ? (
+      <span
+        className="rounded-full bg-emerald-600 px-1.5 text-xs font-semibold tabular-nums text-white"
+        title={`${anzahl} ${t("vorschlag.erledigtzaehler")}`}
+      >
+        {anzahl}
+      </span>
+    ) : null;
+  const zusatz = (item: { href: string }) => (item.href === "/vorschlaege" ? zaehlerPunkt(neuErledigt) : null);
+
   // Beim Seitenwechsel die Schublade schließen.
   useEffect(() => {
     setMenuOffen(false);
@@ -378,6 +413,7 @@ export default function Nav() {
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     {lab(item)}
+                    {zusatz(item)}
                   </Link>
                 );
               })}
@@ -392,6 +428,7 @@ export default function Nav() {
                   className="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-sm text-neutral-500 hover:bg-emerald-50 hover:text-emerald-800"
                 >
                   {t("nav.mehr")}
+                  {versteckteItems.some((i) => i.href === "/vorschlaege") && zaehlerPunkt(neuErledigt)}
                   <span className="rounded-full bg-neutral-100 px-1.5 text-xs tabular-nums text-neutral-600">
                     {versteckteItems.length}
                   </span>
@@ -411,6 +448,7 @@ export default function Nav() {
                           >
                             <Icon className="h-4 w-4 shrink-0 text-neutral-400" />
                             {lab(item)}
+                            {zusatz(item)}
                           </Link>
                         );
                       })}
@@ -478,10 +516,15 @@ export default function Nav() {
               type="button"
               aria-label={t("nav.menue")}
               aria-expanded={menuOffen}
-              className="shrink-0 rounded-md border border-linie p-1.5 text-neutral-700"
+              className="relative shrink-0 rounded-md border border-linie p-1.5 text-neutral-700"
               onClick={() => setMenuOffen((v) => !v)}
             >
               <Menu className="h-5 w-5" />
+              {neuErledigt > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-bold text-white">
+                  {neuErledigt}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -524,6 +567,7 @@ export default function Nav() {
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     {lab(item)}
+                    {zusatz(item)}
                   </Link>
                 );
               })}
@@ -540,6 +584,7 @@ export default function Nav() {
                     className={`h-4 w-4 shrink-0 transition ${ausgeblendetAufgeklappt ? "" : "-rotate-90"}`}
                   />
                   {t("nav.ausgeblendet")} ({versteckteItems.length})
+                  {versteckteItems.some((i) => i.href === "/vorschlaege") && zaehlerPunkt(neuErledigt)}
                 </button>
                 {ausgeblendetAufgeklappt && (
                   <div className="flex flex-col gap-1">
@@ -553,6 +598,7 @@ export default function Nav() {
                         >
                           <Icon className="h-4 w-4 shrink-0" />
                           {lab(item)}
+                          {zusatz(item)}
                         </Link>
                       );
                     })}

@@ -25,6 +25,8 @@ type Eigener = {
   screenshot: string | null;
   status: Status;
   erledigt_am: string | null;
+  antwort: string | null; // vom Admin (Nutzer 2026-12-11)
+  neu: boolean; // erledigt bzw. beantwortet, seit dem letzten Ansehen
 };
 
 const STATUS_KLASSE: Record<Status, string> = {
@@ -44,10 +46,18 @@ export default function EigeneVorschlaege() {
   const [bild, setBild] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const { data, error } = await getSupabaseClient().rpc("meine_vorschlaege");
+    const sb = getSupabaseClient();
+    const { data, error } = await sb.rpc("meine_vorschlaege");
     setFehler(error?.message ?? null);
-    setListe((data as Eigener[]) ?? []);
+    const l = (data as Eigener[]) ?? [];
+    setListe(l);
     setLaedt(false);
+    // Angesehen -> grüner Zähler im Menü verschwindet; die "neu"-Markierung
+    // bleibt bis zum nächsten Laden stehen
+    if (l.some((v) => v.neu)) {
+      await sb.rpc("meine_vorschlaege_gesehen");
+      window.dispatchEvent(new Event("vorschlaege-gesehen"));
+    }
   }, []);
   useEffect(() => {
     load();
@@ -73,10 +83,12 @@ export default function EigeneVorschlaege() {
           const art = ARTEN.find((a) => a.wert === v.art);
           const offen = v.status === "offen" || v.status === "in_arbeit";
           return (
-            <div key={v.id} className="card flex flex-col gap-3 md:flex-row">
+            <div key={v.id} className={`card flex flex-col gap-3 md:flex-row ${v.neu ? "ring-2 ring-emerald-500" : ""}`}>
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-mono font-semibold text-neutral-900">#{v.id}</span>
                   <span className={STATUS_KLASSE[v.status] ?? "badge-neutral"}>{t(`vorschlag.status.${v.status}` as TKey)}</span>
+                  {v.neu && <span className="rounded-full bg-emerald-600 px-2 text-xs font-semibold text-white">{t("vorschlag.neu")}</span>}
                   {art && (
                     <span className="text-neutral-700">
                       <art.Icon className="mr-1 inline h-3.5 w-3.5" />
@@ -87,6 +99,12 @@ export default function EigeneVorschlaege() {
                   <span className="truncate text-xs text-neutral-500">· {v.seite_titel || v.seite}</span>
                 </div>
                 <p className="whitespace-pre-wrap text-sm">{v.text}</p>
+                {v.antwort && (
+                  <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm">
+                    <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-emerald-800">{t("vorschlag.antwort")}</p>
+                    <p className="whitespace-pre-wrap text-neutral-900">{v.antwort}</p>
+                  </div>
+                )}
                 {offen && (
                   <div>
                     <button type="button" className="text-sm text-neutral-600 underline hover:text-beere-700" onClick={() => stornieren(v.id)}>
