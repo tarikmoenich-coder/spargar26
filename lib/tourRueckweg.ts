@@ -1,9 +1,11 @@
 // Rückweg einer Vertriebs-Tour prüfen (Vorschlag #22, Nutzer 2026-12-11).
 //
 // Vorgaben:
-// - Rückweg = Hinweg rückwärts: Fahrer-Stand → davorliegende Stände → Hof.
-//   Stände HINTER dem Fahrer-Stand (nur „nur Ware“ möglich) liegen nicht auf
-//   dem Rückweg.
+// - Rückweg = Hinweg rückwärts (Nutzer 2026-12-11: der Fahrer hält in
+//   umgekehrter Reihenfolge bei jedem Stand, den er auf der Hinfahrt
+//   abgesetzt hat). Start ist der Fahrer-Stand; stehen in der Liste danach
+//   noch Stände (nur „nur Ware“ möglich), fährt er die zuerst an (vom
+//   letzten aus), dann die Stände vor dem Fahrer-Stand, dann zum Hof.
 // - Abfahrt am Fahrer-Stand = dessen Schließzeit + Einladezeit
 //   (vt_stand.ausladen_min, wie beim Hinweg).
 // - Geprüft wird je Stand der ungünstigste Tag der Tagesart.
@@ -57,6 +59,13 @@ export function schliesstUm(zeiten: VtStandZeit[], standId: number, tag: number)
   return bis.length ? Math.max(...bis) : null;
 }
 
+// Halte des Rückwegs in Fahrtreihenfolge, Fahrer-Stand zuerst
+export function rueckwegFolge<T extends { stand_id: number }>(eintraege: T[], fahrerId: number | null): T[] {
+  const fIdx = eintraege.findIndex((e) => e.stand_id === fahrerId);
+  if (fahrerId == null || fIdx < 0) return [];
+  return [eintraege[fIdx], ...eintraege.slice(fIdx + 1).reverse(), ...eintraege.slice(0, fIdx).reverse()];
+}
+
 export function rueckwegPruefen(args: {
   // Hinweg-Reihenfolge
   eintraege: { stand_id: number; nur_ware: boolean }[];
@@ -70,14 +79,9 @@ export function rueckwegPruefen(args: {
   tagKurz: (tag: number) => string;
 }): RueckwegErgebnis {
   const { eintraege, fahrerId, tage, zeiten, einladenMin, abschnitteSek, standName, tagKurz } = args;
-  const fIdx = eintraege.findIndex((e) => e.stand_id === fahrerId);
-  if (fahrerId == null || fIdx < 0) return { halte: [], hofAn: null, hofTag: null, hinweise: [] };
-
-  const folge = eintraege.slice(0, fIdx + 1).reverse(); // Fahrer zuerst
+  const folge = rueckwegFolge(eintraege, fahrerId); // Fahrer zuerst
+  if (fahrerId == null || folge.length === 0) return { halte: [], hofAn: null, hofTag: null, hinweise: [] };
   const hinweise: string[] = [];
-  const hinterFahrer = eintraege.slice(fIdx + 1);
-  if (hinterFahrer.length)
-    hinweise.push(`Nicht auf dem Rückweg (hinter dem Fahrer-Stand): ${hinterFahrer.map((e) => standName(e.stand_id)).join(", ")}.`);
 
   const route = abschnitteSek && abschnitteSek.length === folge.length ? abschnitteSek : null;
 
