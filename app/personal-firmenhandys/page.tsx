@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Smartphone } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { apiFetch } from "@/lib/apiFetch";
+import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { useProfile } from "@/lib/useProfile";
 import PageHeader from "@/components/PageHeader";
 import PersonalTabs from "@/components/PersonalTabs";
@@ -36,8 +37,11 @@ function anzeigeName(m: EmpOpt | undefined): string | null {
 // Nutzer-Vorgabe 2026-09-18), der manuell eingetragene inhaber_name.
 function inhaberAnzeige(
   f: Firmenhandy,
-  mitarbeiterMap: Map<string, EmpOpt>
+  mitarbeiterMap: Map<string, EmpOpt>,
+  standNamen: Map<number, string>
 ): string | null {
+  // Stand-Handy: kein persönlicher Inhaber (Nutzer 2026-12-11, Vorschlag #21)
+  if (f.stand_id != null) return `Stand ${standNamen.get(f.stand_id) ?? f.stand_id}`;
   if (f.employee_id) return anzeigeName(mitarbeiterMap.get(f.employee_id));
   return f.inhaber_name;
 }
@@ -152,7 +156,10 @@ function InhaberZelle({
             onClick={() => speichere({ employee_id: m.id, inhaber_name: null })}
           >
             {m.name}, {m.vorname}{" "}
-            <span className="text-neutral-400">({m.personal_nr})</span>
+            <span className="text-neutral-400">
+              ({m.personal_nr}
+              {m.aktiv === false ? " · inaktiv" : ""})
+            </span>
           </button>
         ))}
         {treffer.length === 0 && (
@@ -228,13 +235,30 @@ export default function FirmenhandyPage() {
   const laden = useCallback(async () => {
     setLoading(true);
     const supabase = getSupabaseClient();
-    const [f, m, st] = await Promise.all([
+    const [f, m, vt, st] = await Promise.all([
       supabase.from("firmenhandy").select("*").order("nummer"),
-      supabase
-        .from("employees")
-        .select("id, personal_nr, name, vorname, funktion")
-        .eq("aktiv", true)
-        .order("name"),
+      ladeAlleMitFehler<EmpOpt>((von, bis) =>
+        supabase
+          .from("employees")
+          .select("id, personal_nr, name, vorname, funktion, aktiv")
+          .eq("aktiv", true)
+          .order("name")
+          .order("id")
+          .range(von, bis)
+      ),
+      // Verkäufer sind außerhalb der Saison inaktiv, bekommen aber trotzdem
+      // ein Handy (Vorschlag #21) - deshalb auch inaktive aus dem Vertrieb.
+      // Ohne Vertriebsrechte liefert das nichts.
+      ladeAlleMitFehler<EmpOpt>((von, bis) =>
+        supabase
+          .from("employees")
+          .select("id, personal_nr, name, vorname, funktion, aktiv")
+          .eq("aktiv", false)
+          .eq("bereich", "VT")
+          .order("name")
+          .order("id")
+          .range(von, bis)
+      ),
       supabase.from("vt_stand").select("id, nummer, name"),
     ]);
     if (f.error || m.error) {
@@ -245,7 +269,8 @@ export default function FirmenhandyPage() {
     setStandNamen(new Map(((st.data as { id: number; nummer: number; name: string }[] | null) ?? []).map((x) => [x.id, x.name])));
     const aktive = (m.data as EmpOpt[]) ?? [];
     setFirmenhandys(handys);
-    setMitarbeiter(aktive);
+    // aktive zuerst, inaktive Verkäufer dahinter
+    setMitarbeiter([...aktive, ...((vt.data as EmpOpt[]) ?? [])]);
     const aktivIds = new Set(aktive.map((x) => x.id));
     const fehlend = Array.from(
       new Set(
@@ -279,14 +304,14 @@ export default function FirmenhandyPage() {
     const q = sucheNormal(suche);
     if (!q) return firmenhandys;
     return firmenhandys.filter((f) => {
-      const inhaber = inhaberAnzeige(f, mitarbeiterMap);
+      const inhaber = inhaberAnzeige(f, mitarbeiterMap, standNamen);
       return (
         sucheNormal(f.nummer).includes(q) ||
         sucheNormal(inhaber ?? "").includes(q) ||
         sucheNormal(f.notiz ?? "").includes(q)
       );
     });
-  }, [firmenhandys, suche, mitarbeiterMap]);
+  }, [firmenhandys, suche, mitarbeiterMap, standNamen]);
 
   async function anlegenSpeichern() {
     const nummer = neueNummer.trim();
@@ -336,17 +361,22 @@ export default function FirmenhandyPage() {
           eintraege: ziel.map((f) => ({
             nummer: f.nummer,
             // ohne "(inaktiv)"-Zusatz - der Kontaktname bleibt der Name
-            name: f.employee_id
-              ? (() => {
-                  const m = mitarbeiterMap.get(f.employee_id);
-                  return m ? `${m.name}, ${m.vorname}` : null;
-                })()
-              : f.inhaber_name ?? (f.stand_id != null ? `Stand ${standNamen.get(f.stand_id) ?? f.stand_id}` : null),
-            funktion: f.employee_id
-              ? mitarbeiterMap.get(f.employee_id)?.funktion ?? null
-              : f.stand_id != null
+            // Stand-Handy: immer der Standname, nie eine Person (Vorschlag #21)
+            name:
+              f.stand_id != null
+                ? `Stand ${standNamen.get(f.stand_id) ?? f.stand_id}`
+                : f.employee_id
+                  ? (() => {
+                      const m = mitarbeiterMap.get(f.employee_id);
+                      return m ? `${m.name}, ${m.vorname}` : null;
+                    })()
+                  : f.inhaber_name,
+            funktion:
+              f.stand_id != null
                 ? "Verkaufsstand"
-                : null,
+                : f.employee_id
+                  ? mitarbeiterMap.get(f.employee_id)?.funktion ?? null
+                  : null,
           })),
         }),
       });
@@ -582,13 +612,13 @@ export default function FirmenhandyPage() {
                 <tr key={f.id} className={f.aktiv ? "" : "opacity-50"}>
                   <td className="font-medium">
                     {f.nummer}
-                    {f.stand_id != null && (
-                      <div className="text-xs font-normal text-neutral-500" title="Zuordnung unter Vertrieb → Stände">
-                        Stand {standNamen.get(f.stand_id) ?? ""}
-                      </div>
-                    )}
                   </td>
                   <td className="align-top">
+                    {f.stand_id != null ? (
+                      <span className="text-neutral-700" title="Stand-Handy: kein persönlicher Inhaber. Zuordnung unter Vertrieb → Stände.">
+                        Stand {standNamen.get(f.stand_id) ?? f.stand_id}
+                      </span>
+                    ) : (
                     <InhaberZelle
                       firmenhandy={f}
                       mitarbeiter={mitarbeiter}
@@ -596,6 +626,7 @@ export default function FirmenhandyPage() {
                       canEdit={canEdit}
                       onGesetzt={laden}
                     />
+                    )}
                   </td>
                   <td className="text-sm text-neutral-500">{f.notiz ?? "—"}</td>
                   <td>
