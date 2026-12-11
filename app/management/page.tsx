@@ -6,7 +6,7 @@ import { KarteRahmen, SYMBOL_FARBE } from "@/components/Uebersicht";
 import PageHeader from "@/components/PageHeader";
 import ControllingTabs from "@/components/ControllingTabs";
 import { useControllingCounts } from "@/lib/useControllingCounts";
-import { MAX_STUNDEN_PRO_TAG } from "@/lib/controlling";
+import { STUNDEN_GRENZE_OHNE_GENEHMIGUNG } from "@/lib/controlling";
 
 // Controlling-Übersicht (Nutzer-Vorgabe 2026-09-02): die früher eine lange
 // Seite mit 6 aufklappbaren Blöcken ist jetzt eine Übersicht mit je einer
@@ -46,7 +46,7 @@ const KACHELN: {
     icon: Clock,
     titel: "Stundenmonitoring",
     zaehler: "stunden",
-    beschreibung: `Tage über ${MAX_STUNDEN_PRO_TAG} Stunden in der Stundenerfassung.`,
+    beschreibung: `Tage über der erlaubten Arbeitszeit (${STUNDEN_GRENZE_OHNE_GENEHMIGUNG} Std., in genehmigten Zeiträumen mehr).`,
     einheit: "Tage",
     ton: "bernstein",
   },

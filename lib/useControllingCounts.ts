@@ -7,7 +7,6 @@ import { useEffect, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ladeAlleSeiten } from "@/lib/ladeAlle";
 import {
-  MAX_STUNDEN_PRO_TAG,
   arbeitsserieGesamtstatus,
   findeAbweichungen,
   offeneGruende,
@@ -64,10 +63,10 @@ async function zaehlerLaden(): Promise<ControllingCounts> {
         .select("employee_id", { count: "exact", head: true })
         .eq("saison_jahr", jahr)
         .eq("kritisch", true),
+      // über der am Tag geltenden Grenze (10 Std., in genehmigten Zeiträumen mehr)
       supabase
-        .from("work_entries")
+        .from("work_entries_ueber_grenze")
         .select("id", { count: "exact", head: true })
-        .gt("stunden", MAX_STUNDEN_PRO_TAG)
         .gte("datum", `${jahr}-01-01`)
         .lte("datum", `${jahr}-12-31`),
       // Seitenweise (1000-Zeilen-Grenze), Fehler mitschneiden.

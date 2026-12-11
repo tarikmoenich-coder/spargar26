@@ -11,9 +11,11 @@ import type {
 } from "@/lib/types";
 import { formatEuro } from "@/lib/format";
 
-// Maximale Arbeitsstunden pro Tag, ab deren Überschreitung eine Person im
-// Stundenmonitoring auftaucht.
-export const MAX_STUNDEN_PRO_TAG = 12;
+// Tageshöchstarbeitszeit ohne behördliche Genehmigung (Nutzer 2026-12-11,
+// Vorschlag #14): 10 Stunden. In genehmigten Zeiträumen (Tabelle
+// arbeitszeit_genehmigung, z.B. 1.4.-30.7. bis 12 Std.) gilt deren Höchstwert;
+// die Datenbank-View work_entries_ueber_grenze liefert je Tag die geltende Grenze.
+export const STUNDEN_GRENZE_OHNE_GENEHMIGUNG = 10;
 
 // Felder, die nach dem Abrechnen ("Jetzt Abrechnen") noch von einem
 // Schnappschuss abweichen können - mit Anzeige-Label und Formatierung, damit
@@ -107,6 +109,7 @@ export interface UeberstundenTag {
   id: number;
   datum: string;
   stunden: number;
+  grenze: number; // an diesem Tag erlaubte Stunden
   version: number;
   markierung: string | null;
   notiz: string | null;

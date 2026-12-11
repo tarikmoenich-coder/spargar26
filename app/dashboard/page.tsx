@@ -46,7 +46,7 @@ import { useProfile } from "@/lib/useProfile";
 import { formatDatumDE, formatEuro, formatZahlDE } from "@/lib/format";
 import { ladeAlleSeiten } from "@/lib/ladeAlle";
 import { heuteLokalIso } from "@/lib/datum";
-import { MAX_STUNDEN_PRO_TAG, findeAbweichungen } from "@/lib/controlling";
+import { findeAbweichungen } from "@/lib/controlling";
 import { aktionLabel, bereichLabel } from "@/lib/auditLog";
 import { useControllingCounts } from "@/lib/useControllingCounts";
 import { datumLang, kalenderwoche, tagesplanBerechnen, wochentagVon, grundplanAm } from "@/lib/tagesplan";
@@ -631,7 +631,7 @@ export default function DashboardPage() {
     { key: "sv", text: "Über der 15-Wochen-Grenze", href: "/management/sozialversicherung", n: c.sv, ton: "rot" as const },
     { key: "serie", text: "Zu viele Arbeitstage am Stück", href: "/management/arbeitstage", n: c.serie, ton: "rot" as const },
     { key: "urlaub", text: "Urlaub überzogen / abzugelten", href: "/management/urlaub", n: c.urlaub, ton: "rot" as const },
-    { key: "stunden", text: `Tage über ${MAX_STUNDEN_PRO_TAG} Stunden`, href: "/management/stundenmonitoring", n: c.stunden, ton: "gelb" as const },
+    { key: "stunden", text: "Tage über der erlaubten Arbeitszeit", href: "/management/stundenmonitoring", n: c.stunden, ton: "gelb" as const },
     { key: "abw", text: "Abweichungen nach Auszahlung", href: "/management/auszahlungs-abweichungen", n: c.abweichungen, ton: "gelb" as const },
   ].map((z) => ({ ...z, rechts: z.n, ton: z.n > 0 ? z.ton : ("gruen" as const) }));
   const controllingSumme = controllingZeilen.reduce((s, z) => s + z.n, 0);

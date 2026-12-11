@@ -7,7 +7,7 @@ import { ladeAlleSeiten } from "@/lib/ladeAlle";
 import { useProfile } from "@/lib/useProfile";
 import { formatDatumDE, formatMenge } from "@/lib/format";
 import {
-  MAX_STUNDEN_PRO_TAG,
+  STUNDEN_GRENZE_OHNE_GENEHMIGUNG,
   type UeberstundenEintrag,
   type UeberstundenTag,
 } from "@/lib/controlling";
@@ -18,6 +18,7 @@ import {
 import { speichereWorkEntryFeld } from "@/lib/workEntrySpeichern";
 import type { Period } from "@/lib/types";
 import StundenkontoBereich from "@/components/StundenkontoBereich";
+import ArbeitszeitGenehmigungen from "@/components/ArbeitszeitGenehmigungen";
 import PageHeader from "@/components/PageHeader";
 import ControllingTabs from "@/components/ControllingTabs";
 
@@ -31,6 +32,7 @@ export default function ControllingStundenmonitoringPage() {
     darf(profile, "erfassung.stunden:S");
   const canStundenkontoBuchen = kannStundenkontoBuchen(profile);
   const canStundenkontoAuszahlen = kannStundenkontoAuszahlen(profile);
+  const darfGenehmigungen = darf(profile, "controlling:S");
 
   const [jahr, setJahr] = useState(CURRENT_YEAR);
   const [ueberstunden, setUeberstunden] = useState<UeberstundenEintrag[]>([]);
@@ -51,11 +53,9 @@ export default function ControllingStundenmonitoringPage() {
     let error: string | null = null;
     const data = await ladeAlleSeiten<unknown>((von, bis) =>
       supabase
-        .from("work_entries")
-        .select(
-          "id, employee_id, datum, stunden, version, markierung, notiz, employees(personal_nr, name, vorname)"
-        )
-        .gt("stunden", MAX_STUNDEN_PRO_TAG)
+        // nur Tage über der an diesem Tag geltenden Grenze (Vorschlag #14)
+        .from("work_entries_ueber_grenze")
+        .select("id, employee_id, datum, stunden, version, markierung, notiz, personal_nr, name, vorname, grenze")
         .gte("datum", `${jahr}-01-01`)
         .lte("datum", `${jahr}-12-31`)
         .order("datum")
@@ -74,9 +74,9 @@ export default function ControllingStundenmonitoringPage() {
         if (!proMitarbeiter.has(row.employee_id)) {
           proMitarbeiter.set(row.employee_id, {
             employee_id: row.employee_id,
-            personal_nr: row.employees?.personal_nr ?? "",
-            name: row.employees?.name ?? "",
-            vorname: row.employees?.vorname ?? "",
+            personal_nr: row.personal_nr ?? "",
+            name: row.name ?? "",
+            vorname: row.vorname ?? "",
             tage: [],
           });
         }
@@ -84,6 +84,7 @@ export default function ControllingStundenmonitoringPage() {
           id: row.id,
           datum: row.datum,
           stunden: Number(row.stunden),
+          grenze: Number(row.grenze),
           version: row.version,
           markierung: row.markierung,
           notiz: row.notiz,
@@ -157,11 +158,11 @@ export default function ControllingStundenmonitoringPage() {
       <PageHeader
         icon={AlarmClock}
         titel="Stundenmonitoring"
-        beschreibung={`Personen mit mindestens einem Tag über ${formatMenge(MAX_STUNDEN_PRO_TAG, 2)} Stunden in der Stundenerfassung. Aufklappen zeigt die betroffenen Tage – direkt hier bearbeitbar.`}
+        beschreibung={`Personen mit mindestens einem Tag über der erlaubten Arbeitszeit: ${formatMenge(STUNDEN_GRENZE_OHNE_GENEHMIGUNG, 0)} Stunden, in genehmigten Zeiträumen (unten) deren Höchstwert. Aufklappen zeigt die betroffenen Tage – direkt hier bearbeitbar.`}
       />
 
       <p className="text-sm text-neutral-600">
-        Anzahl Tage &gt; {formatMenge(MAX_STUNDEN_PRO_TAG, 0)} Std.:{" "}
+        Anzahl Tage über der Grenze:{" "}
         <span className="font-medium text-amber-600">
           {loadingUeberstunden ? "…" : tageGesamt}
         </span>
@@ -185,7 +186,7 @@ export default function ControllingStundenmonitoringPage() {
         <p className="text-neutral-500">Lädt…</p>
       ) : ueberstunden.length === 0 ? (
         <p className="text-neutral-500">
-          Keine Tage über {formatMenge(MAX_STUNDEN_PRO_TAG, 2)} Stunden für {jahr}.
+          Keine Tage über der erlaubten Arbeitszeit für {jahr}.
         </p>
       ) : (
         <div className="overflow-x-auto">
@@ -194,7 +195,7 @@ export default function ControllingStundenmonitoringPage() {
               <tr>
                 <th>Pers.-Nr.</th>
                 <th>Name</th>
-                <th>Anzahl Tage &gt; {formatMenge(MAX_STUNDEN_PRO_TAG, 0)} Std.</th>
+                <th>Tage über der Grenze</th>
                 <th>Höchstwert Std.</th>
                 <th></th>
               </tr>
@@ -248,6 +249,7 @@ export default function ControllingStundenmonitoringPage() {
                                 <tr>
                                   <th>Datum</th>
                                   <th>Stunden</th>
+                                  <th>erlaubt</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -293,6 +295,7 @@ export default function ControllingStundenmonitoringPage() {
                                             }
                                           />
                                         </td>
+                                        <td className="text-neutral-500">{formatMenge(t.grenze, 0)}</td>
                                       </tr>
                                     );
                                   })}
@@ -320,6 +323,7 @@ export default function ControllingStundenmonitoringPage() {
           </table>
         </div>
       )}
+      <ArbeitszeitGenehmigungen darfSchreiben={darfGenehmigungen} onGeaendert={loadUeberstunden} />
     </div>
   );
 }

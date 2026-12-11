@@ -29,6 +29,15 @@ th {
   @apply bg-emerald-50/70 font-medium text-neutral-700;
 }
 
+/* Tabellenkopf bleibt beim Scrollen stehen (Vorschlag #18, 2026-12-11):
+   Behälter scrollt selbst (max-h + overflow-auto), Kopf deckend. */
+.kopf-fest {
+  @apply max-h-[calc(100vh-12rem)] overflow-auto print:max-h-none print:overflow-visible;
+}
+.kopf-fest thead th {
+  @apply sticky top-0 z-10 bg-emerald-50;
+}
+
 input, select, textarea {
   @apply rounded border border-linie bg-white px-2 py-1 text-sm;
 }

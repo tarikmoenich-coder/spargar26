@@ -282,7 +282,7 @@ export default function PraemienSpargelPage() {
                 value={suche}
                 onChange={(e) => setSuche(e.target.value)}
               />
-              <div className="overflow-x-auto">
+              <div className="kopf-fest">
                 <table>
                   <thead>
                     <tr>
@@ -377,7 +377,7 @@ export default function PraemienSpargelPage() {
                   Aushang drucken (A3)
                 </button>
               </div>
-              <div className="overflow-x-auto print:hidden">
+              <div className="kopf-fest print:hidden">
                 <table>
                   <thead>
                     <tr>
