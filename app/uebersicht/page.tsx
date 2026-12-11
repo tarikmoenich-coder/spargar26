@@ -32,6 +32,8 @@ import {
 } from "@/lib/farben";
 
 import { darf } from "@/lib/rollen";
+import { kannZulagenEuroSehen } from "@/lib/zulagenRechte";
+import ZulagenEuroBereich from "@/components/ZulagenEuroBereich";
 import { sucheNormal } from "@/lib/suche";
 const OHNE_GRUPPE_KEY = "__ohne__";
 
@@ -116,6 +118,8 @@ export default function UebersichtPage() {
   // Buchungen von vor der Pflichtdatum-Umstellung (datum_bestaetigt = false)
   // werden vor dem Abrechnen abgefragt - Datum je Buchung nachtragen oder
   // für alle den heutigen Tag setzen. null = Dialog zu.
+  // Zulagenkonto (Euro) einer Person - Klick auf "Zulage €" (Vorschlag #13)
+  const [zulageDialog, setZulageDialog] = useState<{ employeeId: string; name: string } | null>(null);
   const [skDatumDialog, setSkDatumDialog] = useState<
     | {
         id: number;
@@ -325,6 +329,7 @@ export default function UebersichtPage() {
   const passtZurFirma = (employeeId: string) =>
     !firmaFilter || firmaVon(employeeId) === firmaFilter;
   const canFirmaSetzen = darf(profile, "lohn.saison:S");
+  const canZulagenEuro = kannZulagenEuroSehen(profile);
 
   async function firmaSetzen() {
     if (!firmaSetzenZiel || ausgewaehlt.size === 0) return;
@@ -1508,7 +1513,7 @@ export default function UebersichtPage() {
                 </th>
                 <th
                   className={FARBE_ZULAGE_TH}
-                  title="Zulagenkonto in Euro: offener Saldo × Stundenlohn plus bereits umgewandelte Beträge (Stundenerfassung → Zulagenkonto) - bereits im Brutto enthalten, hier separat ausgewiesen"
+                  title="Zulagenkonto: offener Stunden-Saldo × Stundenlohn, bereits umgewandelte Beträge und feste Euro-Beträge - bereits im Brutto enthalten, hier separat ausgewiesen. Klick auf den Betrag öffnet die Euro-Buchungen."
                 >
                   Zulage €
                 </th>
@@ -1584,7 +1589,20 @@ export default function UebersichtPage() {
                     {fmt(anzeige(r, "bruttolohn"))}
                   </td>
                   <td>{fmt(anzeige(r, "praemien_summe"))}</td>
-                  <td>{fmt(anzeige(r, "stundenkonto_auszahlung_betrag"))}</td>
+                  <td>
+                    {canZulagenEuro ? (
+                      <button
+                        type="button"
+                        className="underline decoration-dotted underline-offset-2 hover:text-emerald-700"
+                        title="Zulagenkonto (Euro) öffnen - feste Beträge ansehen bzw. buchen"
+                        onClick={() => setZulageDialog({ employeeId: r.employee_id, name: `${r.name}, ${r.vorname}` })}
+                      >
+                        {fmt(anzeige(r, "stundenkonto_auszahlung_betrag"))}
+                      </button>
+                    ) : (
+                      fmt(anzeige(r, "stundenkonto_auszahlung_betrag"))
+                    )}
+                  </td>
                   <td>{fmt(anzeige(r, "lohnsteuer_pauschal"))}</td>
                   <td className={FARBE_NETTO_TD}>
                     {r.abrechnungsart === "pauschal" || !canEdit ? (
@@ -2292,6 +2310,33 @@ export default function UebersichtPage() {
             </div>
             </>
           )}
+        </div>
+      )}
+
+      {zulageDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 print:hidden"
+          onClick={() => setZulageDialog(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-auto rounded-lg border border-linie bg-white p-4 shadow-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h2 className="text-base font-semibold text-emerald-900">
+                Zulagenkonto (Euro): {zulageDialog.name}
+              </h2>
+              <button type="button" className="btn-secondary text-xs" onClick={() => setZulageDialog(null)}>
+                Schließen
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-neutral-500">
+              Die Spalte „Zulage €“ enthält zusätzlich den Stunden-Saldo × Stundenlohn (Zulagenkonto in der
+              Stundenerfassung). Wurde die Person schon abgerechnet, erscheint eine neue Buchung wie jede andere
+              Änderung als Differenz beim nächsten Abrechnen.
+            </p>
+            <ZulagenEuroBereich employeeId={zulageDialog.employeeId} saisonJahr={jahr} onGebucht={load} />
+          </div>
         </div>
       )}
 

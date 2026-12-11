@@ -785,6 +785,19 @@ export interface SeasonSummaryRow {
 // Überstunden & Co., unabhängig vom gewählten Datum auf der
 // Stundenerfassung pflegbar. Bewegungs-Log statt Einzelfeld, siehe
 // schema.sql.
+// Zulagenkonto - feste Euro-Beträge (Vorschlag #13, Migration 2026-12-11e).
+// Zählen 1:1 zur Zulage im Monat des Datums; nur über zulagenkonto_euro_buchen.
+export interface ZulagenkontoEuro {
+  id: number;
+  employee_id: string;
+  saison_jahr: number;
+  datum: string;
+  betrag: number;
+  grund: string;
+  erstellt_von: string | null;
+  erstellt_am: string;
+}
+
 export interface StundenkontoBewegung {
   id: number;
   employee_id: string;

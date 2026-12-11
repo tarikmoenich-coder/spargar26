@@ -20,6 +20,7 @@ import { useProfile } from "@/lib/useProfile";
 import { uebersetzung } from "@/lib/i18n";
 import { formatDatumDE, formatMenge } from "@/lib/format";
 import { kannStundenkontoBuchen } from "@/lib/stundenkontoRechte";
+import ZulagenEuroBereich from "@/components/ZulagenEuroBereich";
 import type { EmployeeStundenkontoSaldo, StundenkontoBewegung } from "@/lib/types";
 
 interface StundenkontoBereichProps {
@@ -265,6 +266,12 @@ export default function StundenkontoBereich({
           </table>
         )}
       </div>
+
+      <ZulagenEuroBereich
+        employeeId={employeeId}
+        saisonJahr={saisonJahr}
+        bearbeitetesDatum={bearbeitetesDatum}
+      />
     </div>
   );
 }
