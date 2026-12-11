@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/apiFetch";
-import { TAGESARTEN } from "@/lib/vertrieb";
+import { TAGESARTEN, fahrerStandId } from "@/lib/vertrieb";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { hofAusArea } from "@/lib/strassenrouteKern";
@@ -105,6 +105,36 @@ export function useTourRouten(touren: VtTour[], tourStaende: VtTourStand[], stae
     };
   }, [hof, touren, tourStaende, staende]);
   return { hof, routen };
+}
+
+// Rückweg-Routen (Vorschlag #22): Fahrer-Stand → davorliegende Stände
+// rückwärts → Hof. Nur abfragen, wenn die Rückweg-Ansicht aktiv ist.
+export function useTourRueckRouten(touren: VtTour[], tourStaende: VtTourStand[], staende: VtStand[], aktiv: boolean) {
+  const [hof, setHof] = useState<LngLat | null>(null);
+  const [routen, setRouten] = useState<Map<number, Strassenroute | null>>(new Map());
+  useEffect(() => {
+    if (aktiv) hofHolen().then(setHof);
+  }, [aktiv]);
+  useEffect(() => {
+    if (!aktiv || !hof) return;
+    const standPos = new Map(staende.filter((s) => s.lat !== null && s.lng !== null).map((s) => [s.id, [s.lng!, s.lat!] as LngLat]));
+    let abbruch = false;
+    for (const t of touren) {
+      const eintraege = tourStaende.filter((x) => x.tour_id === t.id).sort((a, b) => a.reihenfolge - b.reihenfolge);
+      const fahrer = fahrerStandId(eintraege);
+      const fIdx = eintraege.findIndex((x) => x.stand_id === fahrer);
+      if (fIdx < 0) continue;
+      const pts = eintraege.slice(0, fIdx + 1).reverse().map((x) => standPos.get(x.stand_id));
+      if (pts.some((p) => !p)) continue;
+      strassenrouteHolen([...(pts as LngLat[]), hof]).then((r) => {
+        if (!abbruch) setRouten((alt) => new Map(alt).set(t.id, r));
+      });
+    }
+    return () => {
+      abbruch = true;
+    };
+  }, [aktiv, hof, touren, tourStaende, staende]);
+  return routen;
 }
 
 // früheste Öffnung eines Stands an den Tagen der Tagesart ("HH:MM")

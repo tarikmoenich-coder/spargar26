@@ -25,7 +25,8 @@ import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
 import { TAGESARTEN, WOCHENTAGE, fahrerStandId, offenAnTagesart, tourZusatz, zeitInput, zeitKurz } from "@/lib/vertrieb";
-import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten } from "@/lib/strassenroute";
+import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten, useTourRueckRouten } from "@/lib/strassenroute";
+import { WARTEZEIT_MAX_MIN, rueckwegPruefen } from "@/lib/tourRueckweg";
 
 type FahrzeugOpt = { id: number; bezeichnung: string; kennzeichen: string | null; aktiv: boolean };
 type Eintrag = { stand_id: number; nur_ware: boolean };
@@ -105,6 +106,9 @@ export default function VertriebTourenPage() {
 
   // Paket 5: Straßenroute je Tour ab Hof -> km, Fahrzeit, Ankunft je Halt
   const { routen } = useTourRouten(touren, tourStaende, staende);
+  // Hinweg / Rückweg (Vorschlag #22): Rückweg = Hinweg rückwärts ab Fahrer-Stand
+  const [richtung, setRichtung] = useState<"hin" | "rueck">("hin");
+  const rueckRouten = useTourRueckRouten(touren, tourStaende, staende, richtung === "rueck");
   const oeffnetUm = (standId: number, tagesart: VtTagesart) => fruehesteOeffnung(zeiten, standId, tagesart);
 
   const load = useCallback(async () => {
@@ -269,7 +273,7 @@ export default function VertriebTourenPage() {
     if (ziel?.tourId !== tourId || ziel.index !== anzahl) setZiel({ tourId, index: anzahl });
   }
 
-  const dndAktiv = darfPflegen && bearbeite === null;
+  const dndAktiv = darfPflegen && bearbeite === null && richtung === "hin";
 
   function neu(tagesart: VtTagesart) {
     const max = touren.filter((t) => t.tagesart === tagesart).reduce((m, t) => Math.max(m, t.nummer), 0);
@@ -570,11 +574,27 @@ export default function VertriebTourenPage() {
                 <h2 className="font-semibold text-emerald-900">
                   {ta.label} <span className="font-normal text-neutral-500">· {liste.length} Touren</span>
                 </h2>
-                {darfPflegen && (
-                  <button className="btn-secondary" onClick={() => neu(ta.wert)}>
-                    Neue Tour {ta.wert === "SO" ? "(Sonntag)" : "(Mo–Sa)"}
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex overflow-hidden rounded border border-linie text-sm print:hidden" role="group" aria-label="Richtung">
+                    {(["hin", "rueck"] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        className={`px-3 py-1 ${richtung === r ? "bg-emerald-700 text-white" : "bg-white text-neutral-700 hover:bg-emerald-50"}`}
+                        aria-pressed={richtung === r}
+                        onClick={() => setRichtung(r)}
+                        title={r === "rueck" ? "Rückweg prüfen: Fahrer-Stand schließt, sammelt die anderen Stände ein, zurück zum Hof" : "Hinweg: vom Hof zu den Ständen"}
+                      >
+                        {r === "hin" ? "Hinweg" : "Rückweg"}
+                      </button>
+                    ))}
+                  </div>
+                  {darfPflegen && (
+                    <button className="btn-secondary" onClick={() => neu(ta.wert)}>
+                      Neue Tour {ta.wert === "SO" ? "(Sonntag)" : "(Mo–Sa)"}
+                    </button>
+                  )}
+                </div>
               </div>
               {bearbeite === "neu" && form?.tagesart === ta.wert && editor}
               {liste.length === 0 && bearbeite !== "neu" && <EmptyState icon={Route} text="Noch keine Touren." />}
@@ -596,7 +616,22 @@ export default function VertriebTourenPage() {
                     const o = oeffnetUm(e.stand_id, t.tagesart);
                     return !!(o && ankunft[i] && ankunft[i]! > o);
                   });
-                  if (zuSpaet.length)
+                  const rueck =
+                    richtung === "rueck"
+                      ? rueckwegPruefen({
+                          eintraege,
+                          fahrerId: fahrer,
+                          tage: TAGESARTEN.find((x) => x.wert === t.tagesart)!.tage,
+                          zeiten,
+                          einladenMin: (id) => ausladenMin(staende.find((x) => x.id === id)),
+                          abschnitteSek: ohnePos ? null : rueckRouten.get(t.id)?.abschnitte.map((a) => a.sekunden) ?? null,
+                          standName,
+                          tagKurz: (n) => WOCHENTAGE.find((w) => w.nr === n)?.kurz ?? String(n),
+                        })
+                      : null;
+                  const rueckRoute = rueck && !ohnePos ? rueckRouten.get(t.id) ?? null : null;
+                  if (rueck) hinweise.push(...rueck.hinweise);
+                  else if (zuSpaet.length)
                     hinweise.push(
                       `Ankunft nach Öffnung: ${zuSpaet.map((e) => standName(e.stand_id)).join(", ")} (Fahrzeit laut Straßenroute + Ausladezeit je Halt).`
                     );
@@ -616,7 +651,24 @@ export default function VertriebTourenPage() {
                             {fahrzeugName(t.fahrzeug_id) ?? "kein Fahrzeug"}
                             {t.abfahrt && ` · Abfahrt ${zeitKurz(t.abfahrt)}`}
                           </div>
-                          {route ? (
+                          {rueck ? (
+                            rueckRoute ? (
+                              <div className="text-xs text-neutral-500">
+                                Fahrer-Stand → Hof: {kmText(rueckRoute.meter)} · {minutenText(rueckRoute.sekunden)} Fahrzeit
+                                {rueck.hofAn && (
+                                  <>
+                                    {" "}
+                                    · zurück am Hof ca. {zeitKurz(rueck.hofAn)}
+                                    {rueck.hofTag != null && ` (${WOCHENTAGE.find((w) => w.nr === rueck.hofTag)?.kurz})`}
+                                  </>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="text-xs text-neutral-400">
+                                {ohnePos > 0 ? `Rückweg: ${ohnePos} Stand ohne Position auf der Karte` : "Rückweg: Route wird berechnet …"}
+                              </div>
+                            )
+                          ) : route ? (
                             <div className="text-xs text-neutral-500">
                               Hof → Fahrer-Stand: {kmText(route.meter)} · {minutenText(route.sekunden)} Fahrzeit
                             </div>
@@ -639,6 +691,46 @@ export default function VertriebTourenPage() {
                           )}
                         </div>
                       </div>
+                      {rueck ? (
+                        <ol className="text-sm">
+                          {rueck.halte.map((h, i) => {
+                            const auffaellig =
+                              h.differenzMin != null && (h.differenzMin < 0 || h.differenzMin > WARTEZEIT_MAX_MIN);
+                            const tag = h.tag != null && !h.einheitlich ? ` ${WOCHENTAGE.find((w) => w.nr === h.tag)?.kurz}` : "";
+                            return (
+                              <li key={h.standId} className="flex items-center gap-2">
+                                <span className="w-5 text-right text-neutral-500">{i + 1}.</span>
+                                <span>{standName(h.standId)}</span>
+                                {h.fahrer && h.abholung && (
+                                  <span className="text-xs tabular-nums text-neutral-500" title="Schließzeit + Einladezeit">
+                                    ab {zeitKurz(h.abholung)}
+                                    {h.schliesst && ` (schließt ${zeitKurz(h.schliesst)}${tag})`}
+                                  </span>
+                                )}
+                                {!h.fahrer && h.abholung && (
+                                  <span
+                                    className={`text-xs tabular-nums ${auffaellig ? "font-semibold text-amber-700" : "text-neutral-500"}`}
+                                    title="Abholung laut Straßenroute + Einladezeit je Halt, ungünstigster Tag"
+                                  >
+                                    Abholung {zeitKurz(h.abholung)}
+                                    {h.schliesst && ` (schließt ${zeitKurz(h.schliesst)}${tag})`}
+                                  </span>
+                                )}
+                                {!h.fahrer && !h.abholung && h.schliesst && (
+                                  <span className="text-xs text-neutral-500">schließt {zeitKurz(h.schliesst)}{tag}</span>
+                                )}
+                                {h.nurWare && <span className="badge-neutral">nur Ware · kein Halt</span>}
+                                {h.fahrer && (
+                                  <span className="badge-info">
+                                    <Car className="mr-1 inline h-3.5 w-3.5" />
+                                    Fahrer
+                                  </span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      ) : (
                       <ol
                         className={`text-sm ${zug && zug.tagesart === t.tagesart ? "min-h-8 rounded outline-dashed outline-1 outline-linie" : ""}`}
                         onDragOver={(ev) => dndAktiv && ueberTourEnde(ev, t.id, eintraege.length)}
@@ -691,6 +783,7 @@ export default function VertriebTourenPage() {
                           </li>
                         ))}
                       </ol>
+                      )}
                       {eintraege.length === 0 && zug && zug.tagesart === t.tagesart && (
                         <p className="text-xs text-neutral-500">Hierher ziehen</p>
                       )}
