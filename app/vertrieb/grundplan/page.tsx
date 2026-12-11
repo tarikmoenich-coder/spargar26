@@ -43,6 +43,7 @@ import {
   WOCHENTAGE,
   farbeGeschlecht,
   fahrerStandId,
+  fahrtFolge,
   tourTitel,
   FS_NUR_ANGEGEBEN,
   fuehrerscheinStatus,
@@ -342,7 +343,7 @@ export default function VertriebGrundplanPage() {
   const tourRouteInfo = (tourId: number | null) => {
     const t = tourId != null ? touren.find((x) => x.id === tourId) : undefined;
     if (!t) return null;
-    const halte = tourStaende.filter((x) => x.tour_id === t.id).sort((a, b) => a.reihenfolge - b.reihenfolge);
+    const halte = fahrtFolge(tourStaende.filter((x) => x.tour_id === t.id));
     const route = routen.get(t.id) ?? null;
     const ankunft = ankunftZeiten(t.abfahrt, route, halte.map((h) => ausladenMin(staende.find((x) => x.id === h.stand_id))));
     const zuSpaet = halte.filter((h, i) => {
@@ -359,7 +360,7 @@ export default function VertriebGrundplanPage() {
   const standAnkunft = useMemo(() => {
     const m = new Map<number, string>();
     for (const t of touren.filter((x) => x.tagesart === "MO_SA")) {
-      const halte = tourStaende.filter((x) => x.tour_id === t.id).sort((a, b) => a.reihenfolge - b.reihenfolge);
+      const halte = fahrtFolge(tourStaende.filter((x) => x.tour_id === t.id));
       const an = ankunftZeiten(t.abfahrt, routen.get(t.id) ?? null, halte.map((h) => ausladenMin(staende.find((x) => x.id === h.stand_id))));
       halte.forEach((h, i) => an[i] && m.set(h.stand_id, an[i]!));
     }

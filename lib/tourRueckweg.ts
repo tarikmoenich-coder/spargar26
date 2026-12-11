@@ -1,11 +1,11 @@
 // Rückweg einer Vertriebs-Tour prüfen (Vorschlag #22, Nutzer 2026-12-11).
 //
 // Vorgaben:
-// - Rückweg = Hinweg rückwärts (Nutzer 2026-12-11: der Fahrer hält in
-//   umgekehrter Reihenfolge bei jedem Stand, den er auf der Hinfahrt
-//   abgesetzt hat). Start ist der Fahrer-Stand; stehen in der Liste danach
-//   noch Stände (nur „nur Ware“ möglich), fährt er die zuerst an (vom
-//   letzten aus), dann die Stände vor dem Fahrer-Stand, dann zum Hof.
+// - Rückweg = Hinfahrt genau rückwärts (Nutzer 2026-12-11: der Fahrer hält
+//   in umgekehrter Reihenfolge bei jedem Stand der Hinfahrt). Die Hinfahrt
+//   endet immer am Fahrer-Stand (fahrtFolge in lib/vertrieb.ts), der
+//   Rückweg beginnt also dort: z. B. Liste A, B (Fahrer), C, D ->
+//   Hinfahrt A → C → D → B, Rückweg B → D → C → A → Hof.
 // - Abfahrt am Fahrer-Stand = dessen Schließzeit + Einladezeit
 //   (vt_stand.ausladen_min, wie beim Hinweg).
 // - Geprüft wird je Stand der ungünstigste Tag der Tagesart.
@@ -59,11 +59,12 @@ export function schliesstUm(zeiten: VtStandZeit[], standId: number, tag: number)
   return bis.length ? Math.max(...bis) : null;
 }
 
-// Halte des Rückwegs in Fahrtreihenfolge, Fahrer-Stand zuerst
+// Halte des Rückwegs: Fahrer-Stand, dann alle übrigen in umgekehrter
+// Listen-Reihenfolge (= fahrtFolge rückwärts). eintraege in Listen-Reihenfolge.
 export function rueckwegFolge<T extends { stand_id: number }>(eintraege: T[], fahrerId: number | null): T[] {
-  const fIdx = eintraege.findIndex((e) => e.stand_id === fahrerId);
-  if (fahrerId == null || fIdx < 0) return [];
-  return [eintraege[fIdx], ...eintraege.slice(fIdx + 1).reverse(), ...eintraege.slice(0, fIdx).reverse()];
+  const f = eintraege.find((e) => e.stand_id === fahrerId);
+  if (fahrerId == null || !f) return [];
+  return [f, ...eintraege.filter((e) => e.stand_id !== fahrerId).reverse()];
 }
 
 export function rueckwegPruefen(args: {

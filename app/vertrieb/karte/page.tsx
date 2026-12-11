@@ -23,7 +23,7 @@ import { saisonVon } from "@/lib/tagesplanLaden";
 import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { springerLaden } from "@/lib/vtSpringer";
 import { standbildUrls } from "@/lib/standbild";
-import { TAGESARTEN, WOCHENTAGE, fahrerStandId, planungsSaison, tourTitel, tourZusatz } from "@/lib/vertrieb";
+import { TAGESARTEN, WOCHENTAGE, fahrerStandId, fahrtFolge, planungsSaison, tourTitel, tourZusatz } from "@/lib/vertrieb";
 import { sucheNormal } from "@/lib/suche";
 import { hofHolen, kmText, minutenText, routenSchluessel, strassenrouteHolen, type LngLat, type Strassenroute } from "@/lib/strassenroute";
 
@@ -207,7 +207,7 @@ export default function VertriebKartePage() {
     const m = new Map<number, LngLat[]>();
     if (!tourenAn) return m;
     for (const t of tourenDerArt) {
-      const pts = eintraegeVon(t.id)
+      const pts = fahrtFolge(eintraegeVon(t.id))
         .map((e) => {
           // ausgewählter Stand: ungespeicherte Position mitziehen
           const st = standById.get(e.stand_id);

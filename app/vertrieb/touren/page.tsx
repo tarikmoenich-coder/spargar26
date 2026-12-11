@@ -24,7 +24,7 @@ import HalleZugang from "@/components/HalleZugang";
 import EmptyState from "@/components/EmptyState";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
-import { TAGESARTEN, WOCHENTAGE, fahrerStandId, offenAnTagesart, tourZusatz, zeitInput, zeitKurz } from "@/lib/vertrieb";
+import { TAGESARTEN, WOCHENTAGE, fahrerStandId, fahrtFolge, offenAnTagesart, tourZusatz, zeitInput, zeitKurz } from "@/lib/vertrieb";
 import { ankunftZeiten, ausladenMin, fruehesteOeffnung, kmText, minutenText, useTourRouten, useTourRueckRouten } from "@/lib/strassenroute";
 import { WARTEZEIT_MAX_MIN, rueckwegPruefen } from "@/lib/tourRueckweg";
 
@@ -611,11 +611,19 @@ export default function VertriebTourenPage() {
                     return !st || st.lat === null || st.lng === null;
                   }).length;
                   const route = ohnePos ? null : routen.get(t.id) ?? null;
-                  const ankunft = ankunftZeiten(t.abfahrt, route, eintraege.map((e) => ausladenMin(staende.find((x) => x.id === e.stand_id))));
+                  // Ankunft in Fahrtreihenfolge (Fahrer-Stand zuletzt), je Stand zugeordnet
+                  const fahrt = fahrtFolge(eintraege);
+                  const ankunftFahrt = ankunftZeiten(t.abfahrt, route, fahrt.map((e) => ausladenMin(staende.find((x) => x.id === e.stand_id))));
+                  const ankunftVon = new Map(fahrt.map((e, i) => [e.stand_id, ankunftFahrt[i]]));
+                  const ankunft = eintraege.map((e) => ankunftVon.get(e.stand_id) ?? null);
                   const zuSpaet = eintraege.filter((e, i) => {
                     const o = oeffnetUm(e.stand_id, t.tagesart);
                     return !!(o && ankunft[i] && ankunft[i]! > o);
                   });
+                  if (fahrer != null && eintraege[eintraege.length - 1]?.stand_id !== fahrer)
+                    hinweise.push(
+                      `Fahrer-Stand ${standName(fahrer)} wird als letzter Halt gerechnet - Fahrt: ${fahrt.map((e) => standName(e.stand_id)).join(" → ")}.`
+                    );
                   const rueck =
                     richtung === "rueck"
                       ? rueckwegPruefen({

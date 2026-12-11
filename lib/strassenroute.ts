@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/apiFetch";
-import { TAGESARTEN, fahrerStandId } from "@/lib/vertrieb";
+import { TAGESARTEN, fahrerStandId, fahrtFolge } from "@/lib/vertrieb";
 import type { VtStand, VtStandZeit, VtTagesart, VtTour, VtTourStand } from "@/lib/types";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { hofAusArea } from "@/lib/strassenrouteKern";
@@ -79,7 +79,8 @@ export function ankunftZeiten(abfahrt: string | null, route: Strassenroute | nul
   });
 }
 
-// Straßenroute je Tour ab Hof (Touren-Seite, Grundplan). Touren mit einem
+// Straßenroute je Tour ab Hof (Touren-Seite, Grundplan), in Fahrtreihenfolge
+// (fahrtFolge) - Ankunftszeiten deshalb ebenfalls über fahrtFolge zuordnen. Touren mit einem
 // Stand ohne Position bekommen keine Route.
 export function useTourRouten(touren: VtTour[], tourStaende: VtTourStand[], staende: VtStand[]) {
   const [hof, setHof] = useState<LngLat | null>(null);
@@ -92,10 +93,8 @@ export function useTourRouten(touren: VtTour[], tourStaende: VtTourStand[], stae
     const standPos = new Map(staende.filter((s) => s.lat !== null && s.lng !== null).map((s) => [s.id, [s.lng!, s.lat!] as LngLat]));
     let abbruch = false;
     for (const t of touren) {
-      const pts = tourStaende
-        .filter((x) => x.tour_id === t.id)
-        .sort((a, b) => a.reihenfolge - b.reihenfolge)
-        .map((x) => standPos.get(x.stand_id));
+      // Fahrtreihenfolge: Fahrer-Stand immer als letzter Halt
+      const pts = fahrtFolge(tourStaende.filter((x) => x.tour_id === t.id)).map((x) => standPos.get(x.stand_id));
       if (!pts.length || pts.some((p) => !p)) continue;
       strassenrouteHolen([hof, ...(pts as LngLat[])]).then((r) => {
         if (!abbruch) setRouten((alt) => new Map(alt).set(t.id, r));

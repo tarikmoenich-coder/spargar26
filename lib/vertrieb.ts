@@ -63,6 +63,18 @@ export function fahrerStandId(staende: Pick<VtTourStand, "stand_id" | "reihenfol
   return mit.length ? mit[mit.length - 1].stand_id : null;
 }
 
+// Tatsächliche Fahrtreihenfolge (Nutzer 2026-12-11): wie in der Liste, aber
+// der Fahrer-Stand ist IMMER der letzte Halt - dessen Verkäufer fährt an
+// seinem eigenen Stand vorbei, setzt erst die anderen ab und kommt zuletzt
+// bei sich an. Stehen in der Liste danach noch „nur Ware“-Stände, werden sie
+// davor angefahren. Grundlage für Ankunftszeiten, Straßenroute und Rückweg.
+export function fahrtFolge<T extends Pick<VtTourStand, "stand_id" | "reihenfolge" | "nur_ware">>(staende: T[]): T[] {
+  const sortiert = [...staende].sort((a, b) => a.reihenfolge - b.reihenfolge);
+  const f = fahrerStandId(sortiert);
+  if (f == null) return sortiert;
+  return [...sortiert.filter((s) => s.stand_id !== f), ...sortiert.filter((s) => s.stand_id === f)];
+}
+
 // Anzeigename einer Tour (Nutzer 2026-12-05): "Tour 21 – Wertheim" = Name des
 // Fahrer-Stands, denn das ist die ausschlaggebende Information. Ein frei
 // vergebener Tourname wird angehängt, wenn er etwas anderes sagt.
