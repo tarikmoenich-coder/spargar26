@@ -18,12 +18,14 @@ import { darf, istAdmin } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
 import type { VtFeiertag, VtGoogleAbgleich, VtStand, VtStandSaison, VtStandZeit, VtTagAenderung } from "@/lib/types";
+import { ladeAlleMitFehler } from "@/lib/ladeAlle";
 import { planungsSaison } from "@/lib/vertrieb";
 import { datumKurz, wochentagVon } from "@/lib/tagesplan";
 import { sucheNormal } from "@/lib/suche";
 import {
   abgleichUnterschiede,
   googleSollBerechnen,
+  OHNE_EROEFFNUNG,
   periodenText,
   sollAlsText,
   standortVorschlag,
@@ -121,10 +123,13 @@ export default function VertriebGooglePage() {
     const jahr = Number(heuteIso().slice(0, 4));
     const [s, z, ss, f, a, g, gz, ga] = await Promise.all([
       sb.from("vt_stand").select("*").eq("aktiv", true).order("nummer"),
-      sb.from("vt_stand_zeit").select("*"),
+      // seitenweise (1000-Zeilen-Grenze), sonst fehlen Wochentage einzelner Stände
+      ladeAlleMitFehler<VtStandZeit>((von, bis) => sb.from("vt_stand_zeit").select("*").order("id").range(von, bis)),
       sb.from("vt_stand_saison").select("*").in("saison_jahr", [...new Set([jahr, planungsSaison()])]),
       sb.from("vt_feiertag").select("*").gte("datum", heuteIso()),
-      sb.from("vt_tag_aenderung").select("*").gte("datum", heuteIso()).or("geschlossen.eq.true,employee_id.is.null"),
+      ladeAlleMitFehler<VtTagAenderung>((von, bis) =>
+        sb.from("vt_tag_aenderung").select("*").gte("datum", heuteIso()).or("geschlossen.eq.true,employee_id.is.null").order("id").range(von, bis)
+      ),
       sb.from("vt_google_abgleich").select("*"),
       sb.from("google_zugang").select("konto, verbunden_am").maybeSingle(),
       sb.from("google_auto").select("aktiv, max_aenderungen, letzter_lauf_am, letzter_lauf").maybeSingle(),
@@ -515,6 +520,12 @@ export default function VertriebGooglePage() {
                         <p className="text-neutral-900">
                           {STATUS_TEXT[z.info.soll.status]} <span className="text-neutral-500">· {z.info.statusGrund}</span>
                         </p>
+                        {z.info.statusGrund === OHNE_EROEFFNUNG && (
+                          <p className="text-neutral-600">
+                            Ohne eingetragene Eröffnung bleibt der Stand bei Google geschlossen – unabhängig von den Öffnungszeiten. Sobald beim Stand
+                            die Eröffnung für die nächste Saison eingetragen ist, steht er ab diesem Tag bei Google auf „Geöffnet“.
+                          </p>
+                        )}
                         {z.info.naechsterWechsel && (
                           <p className="text-neutral-600">
                             Am {datumKurz(z.info.naechsterWechsel.datum)}
