@@ -112,7 +112,7 @@ export default function UebersichtPage() {
   const [ausgewaehlt, setAusgewaehlt] = useState<Set<string>>(new Set());
   const [abrechnenLaeuft, setAbrechnenLaeuft] = useState(false);
   const [abrechnenFehler, setAbrechnenFehler] = useState<string | null>(null);
-  // Nutzer-Vorgabe 2026-11-16 ("Stundenkonto ist immer Lohn"): Stundenkonto-
+  // Nutzer-Vorgabe 2026-11-16 ("Zulagenkonto ist immer Lohn"): Zulagenkonto-
   // Buchungen von vor der Pflichtdatum-Umstellung (datum_bestaetigt = false)
   // werden vor dem Abrechnen abgefragt - Datum je Buchung nachtragen oder
   // für alle den heutigen Tag setzen. null = Dialog zu.
@@ -462,7 +462,7 @@ export default function UebersichtPage() {
         zuckermais_praemie: Number(p?.zuckermais_praemie ?? 0),
       };
     });
-    // Prämie im Monat, aber keine Stunden/Stundenkonto-Zeile: trotzdem
+    // Prämie im Monat, aber keine Stunden/Zulagenkonto-Zeile: trotzdem
     // zeigen, sonst fehlt die Prämie in der Monatsliste.
     for (const p of praemien.values()) {
       gemischt.push({
@@ -779,7 +779,7 @@ export default function UebersichtPage() {
 
     setAbrechnenFehler(null);
 
-    // Bis 2026-11-16 stand hier eine Sperre "offenes Stundenkonto" (Nutzer-
+    // Bis 2026-11-16 stand hier eine Sperre "offenes Zulagenkonto" (Nutzer-
     // Vorgabe 2026-09-12). Entfallen: der Saldo zählt inzwischen sofort zum
     // Brutto und wird beim Abrechnen automatisch in Zulage umgewandelt
     // (saison_abrechnen_batch). Geblieben ist nur eine Frage für ALT-
@@ -902,7 +902,7 @@ export default function UebersichtPage() {
     load();
   }
 
-  // "Heute" für die Stundenkonto-Datumsabfrage - muss im Saisonjahr liegen
+  // "Heute" für die Zulagenkonto-Datumsabfrage - muss im Saisonjahr liegen
   // (wird z.B. eine Saison erst im Januar des Folgejahres abgerechnet, ist
   // der letzte Tag des Saisonjahres der späteste zulässige Tag).
   function skHeuteImSaisonjahr() {
@@ -1248,8 +1248,8 @@ export default function UebersichtPage() {
   );
 
   // Spaltensummen der Monats-Filter-Ansicht (Std., Tage, Basis-Brutto,
-  // Zulage aus dem Stundenkonto, Verpflegung, Unterkunft). "Brutto Monat" =
-  // Basis-Brutto + Zulage (Nutzer-Vorgabe 2026-11-16: das Stundenkonto des
+  // Zulage aus dem Zulagenkonto, Verpflegung, Unterkunft). "Brutto Monat" =
+  // Basis-Brutto + Zulage (Nutzer-Vorgabe 2026-11-16: das Zulagenkonto des
   // Monats gehört zum Monats-Brutto).
   function monatsSumme(list: SeasonSummaryMonatRow[]) {
     return list.reduce(
@@ -1508,7 +1508,7 @@ export default function UebersichtPage() {
                 </th>
                 <th
                   className={FARBE_ZULAGE_TH}
-                  title="Stundenkonto in Euro: offener Saldo × Stundenlohn plus bereits umgewandelte Beträge (Stundenerfassung → Stundenkonto) - bereits im Brutto enthalten, hier separat ausgewiesen"
+                  title="Zulagenkonto in Euro: offener Saldo × Stundenlohn plus bereits umgewandelte Beträge (Stundenerfassung → Zulagenkonto) - bereits im Brutto enthalten, hier separat ausgewiesen"
                 >
                   Zulage €
                 </th>
@@ -2041,7 +2041,7 @@ export default function UebersichtPage() {
 
           <p className="text-sm text-neutral-500">
             Monats-Kontrolle: Stunden, Anwesenheitstage, Basis-Brutto (Stunden ×
-            Stundenlohn), Zulage aus dem Stundenkonto und die Tagesprämien des
+            Stundenlohn), Zulage aus dem Zulagenkonto und die Tagesprämien des
             Monats (Spargel nur freigegebene Tage, Erdbeeren, Zuckermais) - zusammen
             das Brutto des Monats. Saison-Prämien ohne Datum (Akkord, Fahrer-Zulage)
             stehen nur in der Saison-Summe. Verpflegung/Unterkunft als monatlicher
@@ -2124,7 +2124,7 @@ export default function UebersichtPage() {
                     <th className={FARBE_BRUTTO_TH}>Basis-Brutto €</th>
                     <th
                       className={FARBE_ZULAGE_TH}
-                      title="Stundenkonto-Buchungen mit Datum in diesem Monat × Stundenlohn (kann durch Freizeitausgleich/Korrektur negativ sein)"
+                      title="Zulagenkonto-Buchungen mit Datum in diesem Monat × Stundenlohn (kann durch Freizeitausgleich/Korrektur negativ sein)"
                     >
                       Zulage €
                     </th>
@@ -2139,7 +2139,7 @@ export default function UebersichtPage() {
                     ))}
                     <th
                       className={FARBE_BRUTTO_TH}
-                      title="Basis-Brutto + Zulage aus dem Stundenkonto + Tagesprämien des Monats - ohne Saison-Prämien wie Akkord/Fahrer-Zulage (die haben kein Datum)"
+                      title="Basis-Brutto + Zulage aus dem Zulagenkonto + Tagesprämien des Monats - ohne Saison-Prämien wie Akkord/Fahrer-Zulage (die haben kein Datum)"
                     >
                       Brutto Monat €
                     </th>
@@ -2151,7 +2151,7 @@ export default function UebersichtPage() {
                 <tbody>
                   {gefilterteMonatsRows.map((r) => {
                     // letzter_eintrag ist null, wenn die Person in dem Monat
-                    // nur eine Stundenkonto-Buchung hat, aber keinen
+                    // nur eine Zulagenkonto-Buchung hat, aber keinen
                     // Stundeneintrag.
                     const warnung =
                       !r.letzter_eintrag || r.letzter_eintrag < erwartetesEnde;
@@ -2189,7 +2189,7 @@ export default function UebersichtPage() {
                         <td
                           title={
                             Number(r.stundenkonto_stunden || 0) !== 0
-                              ? `${formatMenge(Number(r.stundenkonto_stunden), 2)} Std. Stundenkonto in diesem Monat`
+                              ? `${formatMenge(Number(r.stundenkonto_stunden), 2)} Std. Zulagenkonto in diesem Monat`
                               : undefined
                           }
                         >
@@ -2295,17 +2295,17 @@ export default function UebersichtPage() {
         </div>
       )}
 
-      {/* Stundenkonto-Datumsabfrage vor "Jetzt Abrechnen" (Nutzer-Vorgabe
+      {/* Zulagenkonto-Datumsabfrage vor "Jetzt Abrechnen" (Nutzer-Vorgabe
           2026-11-16): Alt-Buchungen ohne bewusst gesetztes Datum - je
           Buchung nachtragen oder für alle den heutigen Tag setzen. */}
       {skDatumDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 print:hidden">
           <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-lg border border-linie bg-white p-4 shadow-card">
             <h2 className="text-base font-semibold text-emerald-900">
-              Stundenkonto: Datum bestätigen
+              Zulagenkonto: Datum bestätigen
             </h2>
             <p className="mt-1 text-sm text-neutral-600">
-              {skDatumDialog.length} ältere Stundenkonto-Buchung(en) der
+              {skDatumDialog.length} ältere Zulagenkonto-Buchung(en) der
               ausgewählten Personen haben noch kein bestätigtes Datum. Das
               Datum bestimmt, zu welchem Monat die Stunden gehören. Bitte je
               Buchung prüfen bzw. nachtragen – oder für alle den heutigen Tag

@@ -774,14 +774,14 @@ export interface SeasonSummaryRow {
   // z.B. Kantine noch nicht geöffnet) - reduziert nur abzug_verpflegung,
   // nicht anwesenheitstage/abzug_wohnen.
   verpflegungsfreie_tage: number;
-  // "Zulage €" aus dem Stundenkonto - bereits in bruttolohn enthalten, hier
-  // nur zur separaten Anzeige. Seit 2026-11-16 ("Stundenkonto ist immer
+  // "Zulage €" aus dem Zulagenkonto - bereits in bruttolohn enthalten, hier
+  // nur zur separaten Anzeige. Seit 2026-11-16 ("Zulagenkonto ist immer
   // Lohn"): bereits eingefrorene Beträge PLUS der noch offene Saldo ×
   // hinterlegter Stundenlohn.
   stundenkonto_auszahlung_betrag: number;
 }
 
-// Stundenkonto (2026-08-20): laufendes Konto je Mitarbeiter/Saison-Jahr für
+// Zulagenkonto (2026-08-20): laufendes Konto je Mitarbeiter/Saison-Jahr für
 // Überstunden & Co., unabhängig vom gewählten Datum auf der
 // Stundenerfassung pflegbar. Bewegungs-Log statt Einzelfeld, siehe
 // schema.sql.
@@ -834,14 +834,14 @@ export interface SeasonSummaryMonatRow {
   anwesenheitstage: number;
   // Letzter Tag im Monat mit Eintrag (Stunden oder Markierung) - für die
   // "möglicherweise unvollständig"-Warnung. null, wenn die Person in dem
-  // Monat nur eine Stundenkonto-Buchung hat, aber keinen Stundeneintrag.
+  // Monat nur eine Zulagenkonto-Buchung hat, aber keinen Stundeneintrag.
   letzter_eintrag: string | null;
   basis_brutto: number;
   abzug_verpflegung: number;
   abzug_wohnen: number;
   // Für die druckbare Monatsliste der Buchhaltung (Herkunft statt Gruppe).
   herkunft: string | null;
-  // Stundenkonto-Buchungen mit Datum in diesem Monat (2026-11-16) - Stunden
+  // Zulagenkonto-Buchungen mit Datum in diesem Monat (2026-11-16) - Stunden
   // und Stunden × Stundenlohn ("Zulage €"). Kann negativ sein
   // (Freizeitausgleich/Korrektur).
   stundenkonto_stunden: number;

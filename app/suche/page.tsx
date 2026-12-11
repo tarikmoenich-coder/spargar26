@@ -171,7 +171,7 @@ export default function SuchePage() {
   const [stunden, setStunden] = useState<WorkEntry[]>([]);
   const [vorschuesse, setVorschuesse] = useState<VorschussHistorieEintrag[]>([]);
   const [auslagen, setAuslagen] = useState<EmployeeAuslagenHistorie[]>([]);
-  // Stundenkonto (Nutzer-Vorgabe 2026-08-20: "muss für Mitarbeiter
+  // Zulagenkonto (Nutzer-Vorgabe 2026-08-20: "muss für Mitarbeiter
   // transparent sein") - pro Saisonjahr wie das Konto selbst.
   const [stundenkontoSaldo, setStundenkontoSaldo] = useState(0);
   const [stundenkontoBewegungen, setStundenkontoBewegungen] = useState<
@@ -1046,7 +1046,7 @@ export default function SuchePage() {
           {darfStundenkonto && (
           <>
           <h3 className="mt-6 text-base font-semibold">
-            Stundenkonto {saisonJahr} (Saldo: {formatMenge(stundenkontoSaldo, 2)}{" "}
+            Zulagenkonto {saisonJahr} (Saldo: {formatMenge(stundenkontoSaldo, 2)}{" "}
             Std.)
           </h3>
           {stundenkontoBewegungen.length === 0 ? (

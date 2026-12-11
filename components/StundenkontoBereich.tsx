@@ -1,8 +1,8 @@
 "use client";
 
-// Stundenkonto-Werkzeugleiste (Nutzer-Vorgabe 2026-08-20, erweitert
+// Zulagenkonto-Werkzeugleiste (Nutzer-Vorgabe 2026-08-20, erweitert
 // 2026-08-21): laufendes Konto je Mitarbeiter/Saison-Jahr - Buchen
-// (Gutschrift/Korrektur/Freizeitausgleich). Seit 2026-11-16 ("Stundenkonto
+// (Gutschrift/Korrektur/Freizeitausgleich). Seit 2026-11-16 ("Zulagenkonto
 // ist immer Lohn"): der Saldo zählt sofort zum Bruttolohn, jede Buchung
 // braucht ein bewusst gesetztes Datum (Monatszuordnung), der frühere
 // Handknopf "In Auszahlung umwandeln" samt Storno ist entfallen - der

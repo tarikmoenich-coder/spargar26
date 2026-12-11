@@ -159,7 +159,7 @@ function ErfassungInner() {
   // 2026-08-08 ("eingetippte Stunden nach Neuladen wieder weg").
   const canEditStunden =
     darf(profile, "erfassung.stunden:S");
-  // Stundenkonto: Rollenregeln zentral in lib/stundenkontoRechte.ts - hier
+  // Zulagenkonto: Rollenregeln zentral in lib/stundenkontoRechte.ts - hier
   // nur zur Anzeige des "Verwalten"-Umschalters (die eigentliche Prüfung
   // je Aktion steckt in StundenkontoBereich/schema.sql).
   const canStundenkontoBuchen = kannStundenkontoBuchen(profile);
@@ -198,7 +198,7 @@ function ErfassungInner() {
   // Arbeitszeiten (von-bis): je Gruppe aufklappbar, Rundung seitenweit
   // Gruppenfilter: null = alle Gruppen untereinander, sonst nur diese eine
   const [gruppeFilter, setGruppeFilterRoh] = useState<string | null>(null);
-  // Spalten Notiz/Stundenkonto werden selten gebraucht: standardmäßig aus,
+  // Spalten Notiz/Zulagenkonto werden selten gebraucht: standardmäßig aus,
   // per Schalter oben einblendbar. Auswahl (und Gruppenfilter) werden pro
   // Browser gemerkt.
   const [zeigeNotiz, setZeigeNotizRoh] = useState(false);
@@ -263,7 +263,7 @@ function ErfassungInner() {
   // spurlos, ohne dass sichtbar war, warum (Nutzer-Bugreport 2026-08-08).
   const [speicherFehler, setSpeicherFehler] = useState<string | null>(null);
 
-  // Stundenkonto (Nutzer-Vorgabe 2026-08-20): immer sichtbar, unabhängig
+  // Zulagenkonto (Nutzer-Vorgabe 2026-08-20): immer sichtbar, unabhängig
   // vom gewählten Tag - nur das Jahr des gewählten Datums bestimmt die
   // Saison, auf die sich das Konto bezieht (wie season_bonuses überall
   // sonst in der App). Die eigentliche Werkzeugleiste steckt in der
@@ -350,7 +350,7 @@ function ErfassungInner() {
     loadAll(datum);
   }, [datum, loadAll]);
 
-  // Stundenkonto-Salden für alle sichtbaren Personen - unabhängig vom
+  // Zulagenkonto-Salden für alle sichtbaren Personen - unabhängig vom
   // gewählten Tag, nur vom Jahr (siehe stundenkontoJahr oben).
   useEffect(() => {
     async function ladeSalden() {

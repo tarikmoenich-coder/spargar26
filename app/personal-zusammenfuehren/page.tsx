@@ -37,7 +37,7 @@ const ZAEHLEN: { tabelle: string; label: string; spalte?: string; jahrAus?: "dat
   { tabelle: "advance_recipients", label: "Vorschüsse" },
   { tabelle: "saison_abrechnungen", label: "Abrechnungen", jahrAus: "saison_jahr" },
   { tabelle: "season_bonuses", label: "Saisonwerte", jahrAus: "saison_jahr" },
-  { tabelle: "stundenkonto_bewegungen", label: "Stundenkonto", jahrAus: "saison_jahr" },
+  { tabelle: "stundenkonto_bewegungen", label: "Zulagenkonto", jahrAus: "saison_jahr" },
   { tabelle: "employee_documents", label: "Dokumente" },
   { tabelle: "employee_beschaeftigungsabschnitte", label: "Beschäftigungszeiträume" },
   { tabelle: "unterkunft_belegung", label: "Unterkunft" },

@@ -76,7 +76,7 @@ const de = {
     "{n} übersprungen (schon Stunden oder Markierung)",
   "erfassung.gruppefehler": "{n} Fehler: {namen}",
   "erfassung.notizenzeigen": "Notizen anzeigen",
-  "erfassung.stundenkontozeigen": "Stundenkonto anzeigen",
+  "erfassung.stundenkontozeigen": "Zulagenkonto anzeigen",
   "erfassung.gruppealle": "Alle Gruppen",
   "erfassung.gruppeohne": "ohne",
   "erfassung.gruppevorige": "Vorherige Gruppe",
@@ -114,7 +114,7 @@ const de = {
   // Suche (app/suche/page.tsx)
   "suche.title": "Suche",
   "suche.untertitel":
-    "Nach Name oder Personalnummer suchen, um Arbeitsstunden, Vorschüsse, Stundenkonto, Prämien und Unterkunft einer Person einzusehen (je nach Rolle).",
+    "Nach Name oder Personalnummer suchen, um Arbeitsstunden, Vorschüsse, Zulagenkonto, Prämien und Unterkunft einer Person einzusehen (je nach Rolle).",
   "suche.platzhalter": "Name oder Personalnummer eingeben…",
   "suche.keinetreffer": "Keine Treffer.",
   "suche.personalnummer": "Personalnummer {nr}",
@@ -161,7 +161,7 @@ const de = {
   "arbeitskleidung.bearbeiter": "Anwender",
   "arbeitskleidung.bishernichts": "Noch keine Ausgabe in dieser Saison.",
 
-  // Nachgezogen 2026-11-28: Reiter, Menü, Glühbirne, Stundenkonto, Arbeitszeiten
+  // Nachgezogen 2026-11-28: Reiter, Menü, Glühbirne, Zulagenkonto, Arbeitszeiten
   "gemeinsam.schliessen": "Schließen",
   "gemeinsam.abbrechen": "Abbrechen",
   "tabs.erfassung": "Erfassung",
@@ -185,7 +185,7 @@ const de = {
   "erfassung.nmbis": "Nachmittag bis",
   "erfassung.zumbearbeiten": "zum Bearbeiten anklicken",
   "erfassung.zumbearbeitentitel": "Zum Bearbeiten anklicken",
-  "erfassung.stundenkonto": "Stundenkonto",
+  "erfassung.stundenkonto": "Zulagenkonto",
   "erfassung.stundenkontotitel": "Immer sichtbar, unabhängig vom gewählten Tag - siehe Erklärung beim Aufklappen",
   "erfassung.verwalten": "Verwalten",
   "erfassung.ansehen": "Ansehen",
@@ -207,7 +207,7 @@ const de = {
   "konto.fehlerdatum": "Bitte ein Datum angeben - jede Buchung muss einem Tag zugeordnet sein.",
   "konto.fehlerjahr": "Das Datum muss im Saisonjahr {jahr} liegen.",
   "konto.gebucht": "{wert} Std. ({art}) zum {datum} gebucht.",
-  "konto.kopf": "Stundenkonto {person} - Saison {jahr}: aktueller Saldo {saldo} Std.",
+  "konto.kopf": "Zulagenkonto {person} - Saison {jahr}: aktueller Saldo {saldo} Std.",
   "konto.erklaerung": "Buchungen für das Jahr {jahr}. Der Saldo zählt sofort zum Bruttolohn (Stunden × Stundenlohn, Spalte „Zulage“ in der Lohnübersicht). Jede Buchung braucht ein Datum - es bestimmt, zu welchem Monat die Stunden gehören. Was beim Abrechnen noch auf dem Konto steht, wird automatisch in Zulage umgewandelt.",
   "konto.datumpflicht": "Datum (Pflicht)",
   "konto.stundenplatzhalter": "z.B. 3 oder -8",
@@ -403,7 +403,7 @@ const hr: Record<TKey, string> = {
     "{n} preskočeno (već ima sate ili oznaku)",
   "erfassung.gruppefehler": "{n} pogrešaka: {namen}",
   "erfassung.notizenzeigen": "Prikaži bilješke",
-  "erfassung.stundenkontozeigen": "Prikaži račun sati",
+  "erfassung.stundenkontozeigen": "Prikaži račun dodataka",
   "erfassung.gruppealle": "Sve grupe",
   "erfassung.gruppeohne": "bez",
   "erfassung.gruppevorige": "Prethodna grupa",
@@ -440,7 +440,7 @@ const hr: Record<TKey, string> = {
 
   "suche.title": "Pretraga",
   "suche.untertitel":
-    "Pretražite po imenu ili osobnom broju kako biste pregledali radne sate, predujmove, račun sati, premije i smještaj osobe (ovisno o ulozi).",
+    "Pretražite po imenu ili osobnom broju kako biste pregledali radne sate, predujmove, račun dodataka, premije i smještaj osobe (ovisno o ulozi).",
   "suche.platzhalter": "Unesite ime ili osobni broj…",
   "suche.keinetreffer": "Nema rezultata.",
   "suche.personalnummer": "Osobni broj {nr}",
@@ -508,7 +508,7 @@ const hr: Record<TKey, string> = {
   "erfassung.nmbis": "Poslijepodne do",
   "erfassung.zumbearbeiten": "kliknite za uređivanje",
   "erfassung.zumbearbeitentitel": "Kliknite za uređivanje",
-  "erfassung.stundenkonto": "Račun sati",
+  "erfassung.stundenkonto": "Račun dodataka",
   "erfassung.stundenkontotitel": "Uvijek vidljivo, neovisno o odabranom danu - objašnjenje pri otvaranju",
   "erfassung.verwalten": "Upravljaj",
   "erfassung.ansehen": "Pogledaj",
@@ -530,7 +530,7 @@ const hr: Record<TKey, string> = {
   "konto.fehlerdatum": "Unesite datum - svako knjiženje mora pripadati jednom danu.",
   "konto.fehlerjahr": "Datum mora biti u sezonskoj godini {jahr}.",
   "konto.gebucht": "{wert} h ({art}) knjiženo za {datum}.",
-  "konto.kopf": "Račun sati {person} - sezona {jahr}: trenutačni saldo {saldo} h",
+  "konto.kopf": "Račun dodataka {person} - sezona {jahr}: trenutačni saldo {saldo} h",
   "konto.erklaerung": "Knjiženja za godinu {jahr}. Saldo se odmah uračunava u bruto plaću (sati × satnica, stupac „Dodatak“ u pregledu plaća). Svako knjiženje treba datum - on određuje kojem mjesecu pripadaju sati. Ono što pri obračunu ostane na računu automatski se pretvara u dodatak.",
   "konto.datumpflicht": "Datum (obavezno)",
   "konto.stundenplatzhalter": "npr. 3 ili -8",

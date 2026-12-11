@@ -337,7 +337,7 @@ function BelegInner() {
   ];
   if (stundenkonto !== 0) {
     bruttoZeilen.push({
-      label: "Zulage aus Stundenkonto",
+      label: "Zulage aus Zulagenkonto",
       betrag: stundenkonto,
       art: "plus",
     });

@@ -1,6 +1,6 @@
 import { darf } from "@/lib/rollen";
 
-// Rollen-Regeln fürs Stundenkonto (Nutzer-Vorgabe 2026-08-20/21) - an
+// Rollen-Regeln fürs Zulagenkonto (Nutzer-Vorgabe 2026-08-20/21) - an
 // EINER Stelle definiert, damit die Stundenerfassung UND das Controlling-
 // Stundenmonitoring garantiert dieselben Rechte anwenden. Muss exakt zu
 // den Rollenprüfungen in stundenkonto_buchen/
@@ -18,7 +18,7 @@ export function kannStundenkontoBuchen(profile: Parameters<typeof darf>[0]): boo
 
 // Ursprünglich: "In Auszahlung umwandeln". Seit 2026-11-16 gibt es den
 // Handknopf nicht mehr (der Rest-Saldo wird beim Abrechnen automatisch
-// umgewandelt) - die Funktion regelt nur noch, wer den Stundenkonto-Bereich
+// umgewandelt) - die Funktion regelt nur noch, wer den Zulagenkonto-Bereich
 // zusätzlich zu den Buchen-Rollen (lesend) aufklappen darf.
 // Nutzer-Vorgabe 2026-08-21: hr und management dürfen das ebenfalls sehen
 // (nicht nur admin/lohnabrechnung wie beim ursprünglichen Bau am
