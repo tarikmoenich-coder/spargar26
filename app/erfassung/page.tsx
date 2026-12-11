@@ -254,8 +254,10 @@ function ErfassungInner() {
   // -update in schema.sql) - hier nur für die Anzeige/zum Sperren der
   // Eingabefelder, damit man nicht erst beim Speichern auf einen Fehler
   // läuft.
-  const [periode, setPeriode] = useState<Period | null>(null);
-  const gesperrt = periode?.gesperrt ?? false;
+  // Seit 2026-12-11 (Vorschlag #27) je Bereich: Menge der gesperrten
+  // Bereiche (LW/VT) im Monat des gewählten Datums.
+  const [gesperrteBereiche, setGesperrteBereiche] = useState<Set<string>>(new Set());
+  const gesperrtFuer = (emp: { bereich?: string | null }) => gesperrteBereiche.has(emp.bereich ?? "LW");
   // Zeigt an, wenn ein Speicherversuch nicht ankam (z.B. weil ein anderer
   // Nutzer den Eintrag zwischenzeitlich geändert hat - optimistische
   // Sperre schlägt fehl - oder weil die Berechtigung fehlt). Vorher wurde
@@ -306,7 +308,7 @@ function ErfassungInner() {
       ladeAlleSeiten<Employee>((von, bis) =>
         supabase
           .from("employees")
-          .select("id, personal_nr, name, vorname, herkunft, aktiv, gruppe_nr")
+          .select("id, personal_nr, name, vorname, herkunft, aktiv, gruppe_nr, bereich")
           .eq("aktiv", true)
           .order("name")
           .order("id")
@@ -420,8 +422,8 @@ function ErfassungInner() {
         .select("*")
         .eq("saison_jahr", Number(jahrStr))
         .eq("monat", Number(monatStr))
-        .maybeSingle();
-      setPeriode((data as Period) ?? null);
+        .eq("gesperrt", true);
+      setGesperrteBereiche(new Set(((data as Period[]) ?? []).map((p) => p.bereich)));
     }
     ladePeriode();
   }, [datum]);
@@ -1033,7 +1035,7 @@ function ErfassungInner() {
           </p>
         )}
 
-        {gesperrt && (
+        {angezeigteGruppen.some((g) => g.employees.some(gesperrtFuer)) && (
           <p className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
             {t("erfassung.monatgesperrt")}
           </p>
@@ -1133,7 +1135,7 @@ function ErfassungInner() {
                   )
                 </span>
               </h2>
-              {canEditStunden && !gesperrt && (
+              {canEditStunden && !g.employees.some(gesperrtFuer) && (
                 <div className="flex flex-1 flex-wrap items-center gap-2">
                   <input
                     type="text"
@@ -1207,7 +1209,7 @@ function ErfassungInner() {
                     ? t("erfassung.zeitenzu")
                     : t("erfassung.zeitenauf")}
                 </button>
-                {zeitenOffen[g.key] && !gesperrt && (
+                {zeitenOffen[g.key] && !g.employees.some(gesperrtFuer) && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 rounded border border-linie bg-sand px-3 py-2 text-sm">
                     <span className="font-medium">{t("erfassung.zeitengruppe")}</span>
                     {(
@@ -1368,7 +1370,7 @@ function ErfassungInner() {
                                 data-employee-id={emp.id}
                                 onBlur={(e) => saveHours(emp.id, e.target.value)}
                                 onKeyDown={handleStundenKeyDown}
-                                disabled={gesperrt || !canEditStunden}
+                                disabled={gesperrtFuer(emp) || !canEditStunden}
                                 title={t("erfassung.stundenfeldtitel")}
                               />
                               {entry?.markierung && (
@@ -1400,7 +1402,7 @@ function ErfassungInner() {
                             key={`z-${emp.id}-${entry?.version ?? 0}`}
                             entry={entry}
                             rundung={zeitenRundung}
-                            disabled={gesperrt || !canEditStunden}
+                            disabled={gesperrtFuer(emp) || !canEditStunden}
                             onSpeichern={(w) => saveZeiten(emp.id, w)}
                           />
                         </td>
@@ -1414,7 +1416,7 @@ function ErfassungInner() {
                           defaultValue={entry?.notiz ?? ""}
                           key={`n-${emp.id}-${entry?.version ?? 0}`}
                           onBlur={(e) => saveNotiz(emp.id, e.target.value)}
-                          disabled={gesperrt || !canEditStunden}
+                          disabled={gesperrtFuer(emp) || !canEditStunden}
                         />
                       </td>
                       )}

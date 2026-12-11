@@ -31,7 +31,8 @@ import {
   FARBE_ZULAGE_TH,
 } from "@/lib/farben";
 
-import { darf } from "@/lib/rollen";
+import { bereicheFuer, darf } from "@/lib/rollen";
+import { useBereiche } from "@/lib/useBereiche";
 import { kannZulagenEuroSehen } from "@/lib/zulagenRechte";
 import ZulagenEuroBereich from "@/components/ZulagenEuroBereich";
 import { sucheNormal } from "@/lib/suche";
@@ -187,7 +188,8 @@ export default function UebersichtPage() {
       herkunft: string | null;
     }[]
   >([]);
-  const [periode, setPeriode] = useState<Period | null>(null);
+  // Monatsabschluss je Bereich (Vorschlag #27): alle Einträge des Monats
+  const [perioden, setPerioden] = useState<Period[]>([]);
   const [periodeLaeuft, setPeriodeLaeuft] = useState(false);
   const [namenVon, setNamenVon] = useState<Record<string, string>>({});
   // Korrektur eines bereits abgerechneten Netto-Betrags (Nutzer-Vorgabe
@@ -229,9 +231,18 @@ export default function UebersichtPage() {
 
   const canEdit =
     darf(profile, "lohn.uebersicht:S");
-  // Monatsabschluss: eigene Berechtigung, deckt sich mit der RLS-Policy
-  // "periods_write" (nicht mit canEdit/lohnabrechnung).
-  const canCloseMonth = darf(profile, "einstellungen.saisons:S");
+  // Monatsabschluss: eigenes Recht "Monat abschließen" je Bereich
+  // (Vorschlag #27, Migration 2026-12-11f) - deckt sich mit der RLS-Policy
+  // "periods_write". Angezeigt werden die Bereiche der gewählten Ansicht.
+  const bereichInfo = useBereiche(profile);
+  const abschlussBereiche = bereicheFuer(profile, "lohn.monatsabschluss:S");
+  const canCloseMonth = (bereich: string) =>
+    darf(profile, "lohn.monatsabschluss:S") && abschlussBereiche.includes(bereich);
+  const monatsBereiche = bereichInfo.ansicht
+    ? [bereichInfo.ansicht]
+    : bereichInfo.erlaubt.length > 0
+      ? bereichInfo.erlaubt
+      : ["LW"];
 
   // Fehler beim Laden/Speichern (Rundum-Check 2026-11-25: vorher still
   // verschluckt).
@@ -441,8 +452,7 @@ export default function UebersichtPage() {
         .from("periods")
         .select("*")
         .eq("saison_jahr", jahr)
-        .eq("monat", monatFilter)
-        .maybeSingle(),
+        .eq("monat", monatFilter),
       // Tagesprämien des Monats (Spargel/Erdbeeren/Zuckermais), Nutzer-
       // Vorgabe 2026-11-28: gehören ins Monats-Brutto und auf die Liste.
       supabase
@@ -486,7 +496,7 @@ export default function UebersichtPage() {
       });
     }
     setMonatsRows(gemischt);
-    setPeriode((pRow as Period) ?? null);
+    setPerioden((pRow as Period[]) ?? []);
     setLoadingMonat(false);
   }
 
@@ -629,12 +639,12 @@ export default function UebersichtPage() {
     return () => window.removeEventListener("afterprint", handleAfterPrintStundenVorschuss);
   }, []);
 
-  async function monatAbschliessen() {
+  async function monatAbschliessen(bereich: string) {
     if (!profile) return;
     const bestaetigt = window.confirm(
-      `${MONATSNAMEN[monatFilter - 1]} ${jahr} abschließen? Die ` +
-        `Stundenerfassung ist für diesen Monat danach gesperrt, bis er ` +
-        `bewusst wieder geöffnet wird.`
+      `${MONATSNAMEN[monatFilter - 1]} ${jahr} für ${bereichInfo.label(bereich)} abschließen? ` +
+        `Stundenerfassung und Zulagenkonto sind für diesen Monat und Bereich danach gesperrt, ` +
+        `bis er bewusst wieder geöffnet wird.`
     );
     if (!bestaetigt) return;
     setPeriodeLaeuft(true);
@@ -643,11 +653,12 @@ export default function UebersichtPage() {
       {
         saison_jahr: jahr,
         monat: monatFilter,
+        bereich,
         gesperrt: true,
         gesperrt_von: profile.id,
         gesperrt_am: new Date().toISOString(),
       },
-      { onConflict: "saison_jahr,monat" }
+      { onConflict: "saison_jahr,monat,bereich" }
     );
     setPeriodeLaeuft(false);
     if (error) {
@@ -657,7 +668,7 @@ export default function UebersichtPage() {
     ladeMonat();
   }
 
-  async function monatOeffnen() {
+  async function monatOeffnen(bereich: string) {
     if (!profile) return;
     const grund = window.prompt(
       "Grund für das Wiederöffnen (Pflichtfeld, wird protokolliert):"
@@ -669,12 +680,13 @@ export default function UebersichtPage() {
       {
         saison_jahr: jahr,
         monat: monatFilter,
+        bereich,
         gesperrt: false,
         entsperrt_von: profile.id,
         entsperrt_am: new Date().toISOString(),
         entsperrt_grund: grund,
       },
-      { onConflict: "saison_jahr,monat" }
+      { onConflict: "saison_jahr,monat,bereich" }
     );
     setPeriodeLaeuft(false);
     if (error) {
@@ -1990,7 +2002,12 @@ export default function UebersichtPage() {
 
       {monatFilter !== 0 && (
         <div className="flex flex-col gap-4 print:hidden">
+          {monatsBereiche.map((bereich) => {
+            const periode = perioden.find((p) => p.bereich === bereich) ?? null;
+            const fuer = monatsBereiche.length > 1 || bereichInfo.alle.length > 1 ? ` – ${bereichInfo.label(bereich)}` : "";
+            return (
           <div
+            key={bereich}
             className={`flex flex-wrap items-center gap-3 rounded border p-3 ${
               periode?.gesperrt
                 ? "border-amber-300 bg-amber-50"
@@ -2000,7 +2017,7 @@ export default function UebersichtPage() {
             {periode?.gesperrt ? (
               <>
                 <span className="text-sm font-medium text-amber-800">
-                  🔒 {MONATSNAMEN[monatFilter - 1]} {jahr} ist abgeschlossen
+                  🔒 {MONATSNAMEN[monatFilter - 1]} {jahr}{fuer} ist abgeschlossen
                   {periode.gesperrt_am && (
                     <>
                       {" "}
@@ -2013,12 +2030,12 @@ export default function UebersichtPage() {
                   )}
                   . Die Stundenerfassung ist für diesen Monat gesperrt.
                 </span>
-                {canCloseMonth && (
+                {canCloseMonth(bereich) && (
                   <button
                     type="button"
                     className="btn-secondary text-xs"
                     disabled={periodeLaeuft}
-                    onClick={monatOeffnen}
+                    onClick={() => monatOeffnen(bereich)}
                   >
                     Monat wieder öffnen
                   </button>
@@ -2027,7 +2044,7 @@ export default function UebersichtPage() {
             ) : (
               <>
                 <span className="text-sm text-neutral-600">
-                  🔓 {MONATSNAMEN[monatFilter - 1]} {jahr} ist offen.
+                  🔓 {MONATSNAMEN[monatFilter - 1]} {jahr}{fuer} ist offen.
                   {periode?.entsperrt_am && (
                     <>
                       {" "}
@@ -2043,12 +2060,12 @@ export default function UebersichtPage() {
                     </>
                   )}
                 </span>
-                {canCloseMonth && (
+                {canCloseMonth(bereich) && (
                   <button
                     type="button"
                     className="btn text-xs"
                     disabled={periodeLaeuft}
-                    onClick={monatAbschliessen}
+                    onClick={() => monatAbschliessen(bereich)}
                   >
                     Monat abschließen
                   </button>
@@ -2056,6 +2073,8 @@ export default function UebersichtPage() {
               </>
             )}
           </div>
+            );
+          })}
 
           <p className="text-sm text-neutral-500">
             Monats-Kontrolle: Stunden, Anwesenheitstage, Basis-Brutto (Stunden ×

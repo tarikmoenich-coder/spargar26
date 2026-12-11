@@ -41,7 +41,8 @@ export default function ControllingStundenmonitoringPage() {
   const [offenUeberstundenId, setOffenUeberstundenId] = useState<string | null>(
     null
   );
-  const [gesperrteMonate, setGesperrteMonate] = useState<Set<number>>(new Set());
+  // Schlüssel "Bereich-Monat" (Monatsabschluss je Bereich, Vorschlag #27)
+  const [gesperrteMonate, setGesperrteMonate] = useState<Set<string>>(new Set());
   const [ueberstundenFehler, setUeberstundenFehler] = useState<string | null>(
     null
   );
@@ -55,7 +56,7 @@ export default function ControllingStundenmonitoringPage() {
       supabase
         // nur Tage über der an diesem Tag geltenden Grenze (Vorschlag #14)
         .from("work_entries_ueber_grenze")
-        .select("id, employee_id, datum, stunden, version, markierung, notiz, personal_nr, name, vorname, grenze")
+        .select("id, employee_id, datum, stunden, version, markierung, notiz, personal_nr, name, vorname, bereich, grenze")
         .gte("datum", `${jahr}-01-01`)
         .lte("datum", `${jahr}-12-31`)
         .order("datum")
@@ -77,6 +78,7 @@ export default function ControllingStundenmonitoringPage() {
             personal_nr: row.personal_nr ?? "",
             name: row.name ?? "",
             vorname: row.vorname ?? "",
+            bereich: row.bereich ?? "LW",
             tage: [],
           });
         }
@@ -112,7 +114,7 @@ export default function ControllingStundenmonitoringPage() {
         .eq("saison_jahr", jahr)
         .eq("gesperrt", true);
       setGesperrteMonate(
-        new Set(((data as Period[]) ?? []).map((p) => p.monat))
+        new Set(((data as Period[]) ?? []).map((p) => `${p.bereich}-${p.monat}`))
       );
     }
     ladeGesperrteMonate();
@@ -260,7 +262,7 @@ export default function ControllingStundenmonitoringPage() {
                                   .map((t) => {
                                     const monat = Number(t.datum.slice(5, 7));
                                     const tagGesperrt =
-                                      gesperrteMonate.has(monat);
+                                      gesperrteMonate.has(`${u.bereich}-${monat}`);
                                     return (
                                       <tr key={t.id}>
                                         <td>

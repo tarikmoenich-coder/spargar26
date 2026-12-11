@@ -51,9 +51,10 @@ export function parseSpalten(
 // { header: 1 }) geliefert - roheZeilen[0] ist die Kopfzeile.
 export function baueStundenImport(
   roheZeilen: string[][],
-  employeesNachPersonalNr: Map<string, { id: string; name: string }>,
+  employeesNachPersonalNr: Map<string, { id: string; name: string; bereich?: string | null }>,
   bestehendeEintraege: Set<string>, // "employee_id|datum"
-  gesperrteMonate: Set<string> // "jahr-monat", z.B. "2026-4"
+  // "bereich|jahr-monat", z.B. "LW|2026-4" (Monatsabschluss je Bereich, Vorschlag #27)
+  gesperrteMonate: Set<string>
 ): StundenImportErgebnis {
   const spalten = parseSpalten(roheZeilen[0] ?? []);
 
@@ -95,7 +96,7 @@ export function baueStundenImport(
       const eintragKey = `${employee.id}|${spalte.datum}`;
 
       let status: StundenZellStatus = "importierbar";
-      if (gesperrteMonate.has(monatKey)) status = "monat_gesperrt";
+      if (gesperrteMonate.has(`${employee.bereich ?? "LW"}|${monatKey}`)) status = "monat_gesperrt";
       else if (bestehendeEintraege.has(eintragKey)) status = "bereits_vorhanden";
 
       zellen.push({

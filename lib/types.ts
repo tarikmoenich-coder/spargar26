@@ -872,6 +872,8 @@ export interface SeasonSummaryMonatRow {
 export interface Period {
   saison_jahr: number;
   monat: number;
+  // Seit 2026-12-11 (Vorschlag #27): Abschluss je Geschäftsbereich (LW/VT)
+  bereich: string;
   gesperrt: boolean;
   gesperrt_von: string | null;
   gesperrt_am: string | null;

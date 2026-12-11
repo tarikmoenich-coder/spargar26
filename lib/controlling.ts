@@ -120,6 +120,7 @@ export interface UeberstundenEintrag {
   personal_nr: string;
   name: string;
   vorname: string;
+  bereich: string; // Monatsabschluss je Bereich (Vorschlag #27)
   tage: UeberstundenTag[];
 }
 

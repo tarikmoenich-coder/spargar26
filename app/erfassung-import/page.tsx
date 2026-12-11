@@ -58,22 +58,24 @@ export default function ErfassungImportPage() {
       personal_nr: string;
       name: string;
       vorname: string;
+      bereich: string;
     }>((von, bis) =>
       supabase
         .from("employees")
-        .select("id, personal_nr, name, vorname")
+        .select("id, personal_nr, name, vorname, bereich")
         .order("id")
         .range(von, bis)
     );
     const employeesNachPersonalNr = new Map<
       string,
-      { id: string; name: string }
+      { id: string; name: string; bereich: string }
     >();
     employeesData.forEach(
-      (e: { id: string; personal_nr: string; name: string; vorname: string }) => {
+      (e: { id: string; personal_nr: string; name: string; vorname: string; bereich: string }) => {
         employeesNachPersonalNr.set(e.personal_nr.trim().toLowerCase(), {
           id: e.id,
           name: `${e.name}, ${e.vorname}`,
+          bereich: e.bereich,
         });
       }
     );
@@ -121,8 +123,8 @@ export default function ErfassungImportPage() {
     );
     const gesperrteMonate = new Set(
       (periodsData ?? []).map(
-        (p: { saison_jahr: number; monat: number }) =>
-          `${p.saison_jahr}-${p.monat}`
+        (p: { saison_jahr: number; monat: number; bereich: string }) =>
+          `${p.bereich}|${p.saison_jahr}-${p.monat}`
       )
     );
 

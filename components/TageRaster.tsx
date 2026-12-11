@@ -106,7 +106,7 @@ export default function TageRaster({
     const jahre = Array.from(
       new Set([Number(von.slice(0, 4)), Number(bis.slice(0, 4))])
     );
-    const [{ data, error }, { data: perioden }, { data: urlaubRow }] =
+    const [{ data, error }, { data: perioden }, { data: urlaubRow }, { data: person }] =
       await Promise.all([
         supabase
           .from("work_entries")
@@ -126,7 +126,10 @@ export default function TageRaster({
           .eq("employee_id", employeeId)
           .eq("saison_jahr", saisonJahr)
           .maybeSingle(),
+        // Monatsabschluss gilt je Bereich (Vorschlag #27)
+        supabase.from("employees").select("bereich").eq("id", employeeId).maybeSingle(),
       ]);
+    const bereichDerPerson = (person as { bereich: string } | null)?.bereich ?? "LW";
 
     if (error) {
       setRasterFehler(error.message);
@@ -165,9 +168,9 @@ export default function TageRaster({
     }
     setGesperrtRaster(
       new Set(
-        ((perioden as Period[]) ?? []).map(
-          (p) => `${p.saison_jahr}-${String(p.monat).padStart(2, "0")}`
-        )
+        ((perioden as Period[]) ?? [])
+          .filter((p) => p.bereich === bereichDerPerson)
+          .map((p) => `${p.saison_jahr}-${String(p.monat).padStart(2, "0")}`)
       )
     );
     const ur = urlaubRow as {
