@@ -9,8 +9,9 @@
 // - Geprüft wird je Stand der ungünstigste Tag der Tagesart.
 // - Warnungen: Abholung vor Schließzeit, lange Wartezeit, ein Stand schließt
 //   früher als der Fahrer-Stand („letzter Stand macht zuerst zu“).
-// „Nur Ware“-Stände haben keinen Verkäufer zum Abholen - das Auto fährt dort
-// vorbei, ohne Halt und ohne Prüfung.
+// „Nur Ware“-Stände sind zeitlich ein normaler Halt (Nutzer 2026-12-11: der
+// Fahrer lädt leere Kisten und Restware ein) - gleiche Einladezeit und
+// gleiche Prüfungen wie alle anderen Stände.
 //
 // Reine Funktion (keine Datenbank, kein React) - die Seite liefert die
 // Fahrzeiten der Rückweg-Route (Abschnitt i = Halt i → Halt i+1, der letzte
@@ -95,7 +96,7 @@ export function rueckwegPruefen(args: {
       if (i === 0) return;
       if (route) t += route[i - 1] / 60;
       const zu = schliesstUm(zeiten, e.stand_id, tag);
-      if (e.nur_ware || zu == null) return; // kein Halt
+      if (zu == null) return; // an dem Tag geschlossen - kein Halt
       if (zu < fZu) schliesstFrueher.set(e.stand_id, [...(schliesstFrueher.get(e.stand_id) ?? []), tag]);
       if (!route) {
         proHalt[i].push({ tag, schliesst: zu, abholung: null, diff: null });

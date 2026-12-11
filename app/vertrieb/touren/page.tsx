@@ -719,7 +719,7 @@ export default function VertriebTourenPage() {
                                 {!h.fahrer && !h.abholung && h.schliesst && (
                                   <span className="text-xs text-neutral-500">schließt {zeitKurz(h.schliesst)}{tag}</span>
                                 )}
-                                {h.nurWare && <span className="badge-neutral">nur Ware · kein Halt</span>}
+                                {h.nurWare && <span className="badge-neutral">nur Ware</span>}
                                 {h.fahrer && (
                                   <span className="badge-info">
                                     <Car className="mr-1 inline h-3.5 w-3.5" />
