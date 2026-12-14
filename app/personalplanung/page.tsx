@@ -2177,7 +2177,7 @@ export default function PersonalplanungPage() {
                           title="Excel zum Verschicken an den Vermittler: Zugesagte (inkl. schon auf der Anreiseliste), Reserve und nicht Berücksichtigte – ohne Personalnummer, Lohn, Notizen und ohne Ablehnungsgrund"
                           onClick={() => {
                             setGruppenMenue(null);
-                            if (zusagenExportieren(kandidaten, g.key, saisonJahr) === 0)
+                            if (zusagenExportieren(kandidaten, g.key, saisonJahr, einsatzbereiche.map((b) => b.wert)) === 0)
                               window.alert(`Für ${g.anzeige} gibt es noch keine Personen mit Namen.`);
                           }}
                         >
