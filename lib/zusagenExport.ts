@@ -10,6 +10,10 @@
 // Seit 2026-12-14 (Nutzer-Vorgabe) zusätzlich, damit der Vermittler weiß,
 // was mit den übrigen Kandidaten ist: "Reserve (Nachrücker)" und "Nicht
 // berücksichtigt" (Status abgelehnt) - gleiche Spalten, OHNE Ablehnungsgrund.
+//
+// Ebenfalls 2026-12-14: Spalte "Einsatzbereich" je Person und oben eine
+// kleine Zusammenfassung der Zusagen je Einsatzbereich (Platzhalter zählen
+// mit, Reserve/Abgelehnte nicht).
 
 import * as XLSX from "xlsx";
 import { formatDatumDE } from "@/lib/format";
@@ -27,23 +31,40 @@ export function zusagenFuerHerkunft(kandidaten: PersonalKandidat[], herkunft: st
     .filter((k) => (k.status === "geplant" || k.status === "anreiseliste") && k.reserve && !k.platzhalter)
     .sort(nachName);
   const abgelehnt = eigene.filter((k) => k.status === "abgelehnt" && !k.platzhalter).sort(nachName);
-  return { benannt, platzhalter: zu.length - benannt.length, reserve, abgelehnt };
+  // Zusagen je Einsatzbereich (inkl. Platzhalter) in fester Bereichs-Reihenfolge,
+  // "ohne Einsatzbereich" zuletzt.
+  const proBereich = new Map<string, { gesamt: number; ohneName: number }>();
+  for (const k of zu) {
+    const b = k.einsatzbereich ?? "";
+    const e = proBereich.get(b) ?? { gesamt: 0, ohneName: 0 };
+    e.gesamt++;
+    if (k.platzhalter) e.ohneName++;
+    proBereich.set(b, e);
+  }
+  return { benannt, platzhalter: zu.length - benannt.length, reserve, abgelehnt, proBereich };
 }
 
 // Liefert die Anzahl der Personen mit Namen in der Datei (alle Abschnitte);
 // bei 0 wird keine Datei erzeugt.
-export function zusagenExportieren(kandidaten: PersonalKandidat[], herkunft: string, saisonJahr: number): number {
-  const { benannt, platzhalter, reserve, abgelehnt } = zusagenFuerHerkunft(kandidaten, herkunft, saisonJahr);
+// bereichReihenfolge: Einsatzbereiche in der Reihenfolge der Einstellungen.
+export function zusagenExportieren(
+  kandidaten: PersonalKandidat[],
+  herkunft: string,
+  saisonJahr: number,
+  bereichReihenfolge: string[] = []
+): number {
+  const { benannt, platzhalter, reserve, abgelehnt, proBereich } = zusagenFuerHerkunft(kandidaten, herkunft, saisonJahr);
   const gesamt = benannt.length + reserve.length + abgelehnt.length;
   if (gesamt === 0) return 0;
   const d = (iso: string | null) => (iso ? formatDatumDE(iso) : "");
-  const kopf = ["Nr.", "Name", "Vorname", "Geburtsdatum", "Nationalität", "Geplante Ankunft", "Arbeitsbeginn", "Arbeitsende", "Führerschein"];
+  const kopf = ["Nr.", "Name", "Vorname", "Geburtsdatum", "Nationalität", "Einsatzbereich", "Geplante Ankunft", "Arbeitsbeginn", "Arbeitsende", "Führerschein"];
   const zeile = (k: PersonalKandidat, i: number) => [
     i + 1,
     k.name ?? "",
     k.vorname ?? "",
     d(k.geburtsdatum),
     k.nationalitaet ?? "",
+    k.einsatzbereich ?? "",
     d(k.geplante_ankunft),
     d(k.arbeitsbeginn_datum),
     d(k.arbeitsende_datum),
@@ -57,6 +78,26 @@ export function zusagenExportieren(kandidaten: PersonalKandidat[], herkunft: str
         (abgelehnt.length ? ` · ${abgelehnt.length} nicht berücksichtigt` : ""),
     ],
   ];
+  if (proBereich.size > 0) {
+    const rang = (b: string) => {
+      if (!b) return Number.MAX_SAFE_INTEGER;
+      const i = bereichReihenfolge.indexOf(b);
+      return i < 0 ? Number.MAX_SAFE_INTEGER - 1 : i;
+    };
+    const bereiche = [...proBereich.keys()].sort((a, b) => rang(a) - rang(b) || a.localeCompare(b, "de"));
+    daten.push([]);
+    daten.push(["Zusagen je Einsatzbereich"]);
+    daten.push(["", "Einsatzbereich", "Personen", "davon ohne Namen"]);
+    let summe = 0;
+    let summeOhne = 0;
+    for (const b of bereiche) {
+      const e = proBereich.get(b)!;
+      summe += e.gesamt;
+      summeOhne += e.ohneName;
+      daten.push(["", b || "ohne Einsatzbereich", e.gesamt, e.ohneName || ""]);
+    }
+    daten.push(["", "Summe", summe, summeOhne || ""]);
+  }
   if (platzhalter > 0) daten.push([`Zusätzlich noch ${platzhalter} zugesagte(r) Platz/Plätze ohne Namen – bitte Namen nachreichen.`]);
   const abschnitt = (titel: string, liste: PersonalKandidat[]) => {
     daten.push([]);
@@ -68,7 +109,7 @@ export function zusagenExportieren(kandidaten: PersonalKandidat[], herkunft: str
   if (reserve.length > 0) abschnitt("Reserve (Nachrücker)", reserve);
   if (abgelehnt.length > 0) abschnitt("Nicht berücksichtigt", abgelehnt);
   const blatt = XLSX.utils.aoa_to_sheet(daten);
-  blatt["!cols"] = [{ wch: 5 }, { wch: 22 }, { wch: 20 }, { wch: 13 }, { wch: 14 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 12 }];
+  blatt["!cols"] = [{ wch: 5 }, { wch: 22 }, { wch: 20 }, { wch: 13 }, { wch: 14 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 12 }];
   const mappe = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(mappe, blatt, "Zusagen");
   const dateiName = herkunft.replace(/[^\p{L}\p{N}_-]+/gu, "_");

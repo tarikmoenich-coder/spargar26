@@ -416,7 +416,7 @@ export default function PersonalplanungSoll({
                         <button
                           type="button"
                           className="btn-secondary inline-flex items-center gap-1 text-xs"
-                          onClick={() => zusagenExportieren(exportListe, z.herkunft, saisonJahr)}
+                          onClick={() => zusagenExportieren(exportListe, z.herkunft, saisonJahr, einsatzbereiche.map((b) => b.wert))}
                           title={`Excel für ${z.herkunft}: ${z.namen} zugesagt, dazu Reserve und nicht Berücksichtigte (ohne Grund)${z.platzhalter ? ` – ${z.platzhalter} Plätze ohne Namen im Kopf vermerkt` : ""}`}
                         >
                           <Download className="h-3.5 w-3.5" /> Excel
