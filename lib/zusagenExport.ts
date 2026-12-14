@@ -9,7 +9,8 @@
 //
 // Seit 2026-12-14 (Nutzer-Vorgabe) zusätzlich, damit der Vermittler weiß,
 // was mit den übrigen Kandidaten ist: "Reserve (Nachrücker)" und "Nicht
-// berücksichtigt" (Status abgelehnt) - gleiche Spalten, OHNE Ablehnungsgrund.
+// berücksichtigt" (Status abgelehnt; seit 2026-12-14 im Excel "Abgelehnt"
+// genannt, Nutzer-Vorgabe) - gleiche Spalten, OHNE Ablehnungsgrund.
 //
 // Ebenfalls 2026-12-14: Spalte "Einsatzbereich" je Person und oben eine
 // kleine Zusammenfassung der Zusagen je Einsatzbereich (Platzhalter zählen
@@ -75,7 +76,7 @@ export function zusagenExportieren(
     [
       `Stand: ${formatDatumDE(new Date().toLocaleDateString("sv-SE"))} · ${benannt.length} zugesagt` +
         (reserve.length ? ` · ${reserve.length} Reserve` : "") +
-        (abgelehnt.length ? ` · ${abgelehnt.length} nicht berücksichtigt` : ""),
+        (abgelehnt.length ? ` · ${abgelehnt.length} abgelehnt` : ""),
     ],
   ];
   if (proBereich.size > 0) {
@@ -107,7 +108,7 @@ export function zusagenExportieren(
   };
   abschnitt("Zugesagt", benannt);
   if (reserve.length > 0) abschnitt("Reserve (Nachrücker)", reserve);
-  if (abgelehnt.length > 0) abschnitt("Nicht berücksichtigt", abgelehnt);
+  if (abgelehnt.length > 0) abschnitt("Abgelehnt", abgelehnt);
   const blatt = XLSX.utils.aoa_to_sheet(daten);
   blatt["!cols"] = [{ wch: 5 }, { wch: 22 }, { wch: 20 }, { wch: 13 }, { wch: 14 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 12 }];
   const mappe = XLSX.utils.book_new();

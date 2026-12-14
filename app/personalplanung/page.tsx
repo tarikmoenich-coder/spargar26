@@ -1148,7 +1148,7 @@ export default function PersonalplanungPage() {
 
   // Ablehnen statt löschen (Nutzer-Vorgabe 2026-12-14): die Person bleibt
   // ausgegraut stehen, zählt nirgends mit und erscheint im Excel für den
-  // Vermittler unter "Nicht berücksichtigt". Der Grund ist nur intern.
+  // Vermittler unter "Abgelehnt". Der Grund ist nur intern.
   // Platzhalter können nicht abgelehnt werden (nur entfernen).
   async function ablehnen(ziele: PersonalKandidat[]) {
     const ok = ziele.filter((k) => k.status === "geplant" && !k.platzhalter);
@@ -1364,8 +1364,7 @@ export default function PersonalplanungPage() {
           Begründung wieder entfernen, die Nummer ist dann sofort wieder frei.
           Wer nicht genommen wird, lässt sich stattdessen „ablehnen“: die
           Person bleibt ausgegraut sichtbar, zählt nirgends mit, gibt ihre
-          Nummer frei und steht im Excel für den Vermittler unter „Nicht
-          berücksichtigt“.
+          Nummer frei und steht im Excel für den Vermittler unter „Abgelehnt“.
           Ein „neu" neben dem Namen zeigt Personen, die noch nie hier
           waren. Über „Anreise vorbereiten" wird aus einem Kandidaten
           ein echter Mitarbeiter unter „Personal" und er wandert in die{" "}
@@ -2463,7 +2462,7 @@ export default function PersonalplanungPage() {
                               <button
                                 type="button"
                                 className="btn-secondary px-2 py-1"
-                                title="Ablehnen (bleibt ausgegraut sichtbar, zählt nicht mehr mit; im Excel unter „Nicht berücksichtigt“)"
+                                title="Ablehnen (bleibt ausgegraut sichtbar, zählt nicht mehr mit; im Excel unter „Abgelehnt“)"
                                 aria-label="Ablehnen"
                                 disabled={sammelLaeuft}
                                 onClick={() => ablehnen([k])}
