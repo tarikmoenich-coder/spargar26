@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { zusagenExportieren } from "@/lib/zusagenExport";
+import { dbFehlerText, istDublettenFehler, type DbFehler } from "@/lib/dbFehler";
 import { useProfile } from "@/lib/useProfile";
 import { personalNrFuerBereich, useBereiche } from "@/lib/useBereiche";
 import { firmaKurz, standardFirma } from "@/lib/firmen";
@@ -32,6 +33,7 @@ import {
   type EmployeeSaisonHistorieAgg,
   type Herkunft,
   type PersonalKandidat,
+  type PersonalSollBereich,
   type UnterkunftHerkunftKontingent,
   type UnterkunftHerkunftPlan,
   type VerpflegungsSatz,
@@ -40,15 +42,19 @@ import {
   bereichFarbe,
   fuehrerscheinZiel,
   hatFuehrerscheinB,
+  istAktivePlanung,
   istZugesagt,
+  KANDIDAT_STATUS_TEXT,
+  schonGeplant,
   standardPlanungsJahr,
+  vollHinweis,
 } from "@/lib/personalplanung";
 import PersonalplanungSoll from "@/components/PersonalplanungSoll";
 import PersonalplanungZeitstrahl from "@/components/PersonalplanungZeitstrahl";
 import PersonalTabs from "@/components/PersonalTabs";
 import PageHeader from "@/components/PageHeader";
 import DokumentKameraAufnahme from "@/components/DokumentKameraAufnahme";
-import { CalendarRange, ChevronRight, Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { CalendarRange, ChevronRight, Download, MoreHorizontal, Pencil, Trash2, Undo2, UserX } from "lucide-react";
 
 import { darf } from "@/lib/rollen";
 import { leistungLaden, type LeistungSaison } from "@/lib/leistung";
@@ -145,6 +151,9 @@ export default function PersonalplanungPage() {
   );
   const [einsatzbereiche, setEinsatzbereiche] = useState<Einsatzbereich[]>([]);
   const [sollPlan, setSollPlan] = useState<UnterkunftHerkunftPlan[]>([]);
+  const [sollBereich, setSollBereich] = useState<PersonalSollBereich[]>([]);
+  // Abgelehnte (Status 'abgelehnt') ausgegraut in der Namensliste zeigen.
+  const [zeigeAbgelehnte, setZeigeAbgelehnte] = useState(false);
   const [zeitraeume, setZeitraeume] = useState<EinsatzbereichZeitraum[]>([]);
   // Namensliste auf einen Einsatzbereich filtern (Klick auf die Legende);
   // "__ohne__" = Personen ohne Bereich.
@@ -176,6 +185,7 @@ export default function PersonalplanungPage() {
       { data: spData },
       { data: zrData },
       { data: firmaData },
+      { data: sbData },
     ] = await Promise.all([
       // Seitenweise (alle Saisonjahre zusammen können über 1000 Zeilen haben)
       ladeAlleSeiten<PersonalKandidat>((von, bis) =>
@@ -217,7 +227,9 @@ export default function PersonalplanungPage() {
       supabase.from("unterkunft_herkunft_plan").select("*"),
       supabase.from("einsatzbereich_zeitraum").select("*"),
       supabase.from("firma").select("*").order("reihenfolge"),
+      supabase.from("personal_soll_bereich").select("*"),
     ]);
+    setSollBereich((sbData as PersonalSollBereich[]) ?? []);
     setZeitraeume((zrData as EinsatzbereichZeitraum[]) ?? []);
     setFirmen((firmaData as Firma[]) ?? []);
     setEinsatzbereiche((ebData as Einsatzbereich[]) ?? []);
@@ -254,9 +266,9 @@ export default function PersonalplanungPage() {
     };
   }, [leistungIds]);
 
-  // "Belegt" zählt employees UND alle nicht-stornierten Kandidaten - eine
-  // stornierte Reservierung gibt ihre Nummer sofort wieder frei (siehe
-  // Kommentar in schema.sql).
+  // "Belegt" zählt employees UND alle aktiven Kandidaten - eine stornierte
+  // oder abgelehnte Reservierung gibt ihre Nummer sofort wieder frei (siehe
+  // Kommentar in schema.sql, Migration 2026-12-14).
   const belegteNummern = useMemo(() => {
     const belegt = new Set<number>();
     employees.forEach((e) => {
@@ -264,7 +276,7 @@ export default function PersonalplanungPage() {
       if (n !== null) belegt.add(n);
     });
     kandidaten
-      .filter((k) => k.status !== "storniert")
+      .filter(istAktivePlanung)
       .forEach((k) => {
         if (!k.personal_nr) return; // Platzhalter
         const n = parsePersonalNrNummer(k.personal_nr);
@@ -323,11 +335,12 @@ export default function PersonalplanungPage() {
     }
     const inKandidaten = kandidaten.find(
       (k) =>
-        k.status !== "storniert" &&
+        istAktivePlanung(k) &&
+        k.id !== platzhalterZielId &&
         (k.personal_nr ?? "").trim().toLowerCase() === typed
     );
     if (inKandidaten) {
-      return `${inKandidaten.name}, ${inKandidaten.vorname} (bereits geplant)`;
+      return `${inKandidaten.name}, ${inKandidaten.vorname} (Saison ${inKandidaten.saison_jahr}, ${KANDIDAT_STATUS_TEXT[inKandidaten.status]})`;
     }
     return null;
   })();
@@ -436,12 +449,15 @@ export default function PersonalplanungPage() {
     }));
   }
 
-  // Freier Platzhalter derselben Herkunft für eine neue Person: bevorzugt
-  // einer mit passender Führerschein-Planung (B ja/nein), sonst der älteste.
-  function freierPlatzhalter(
+  // Freie Platzhalter derselben Herkunft für eine neue Person, passend zum
+  // Einsatzbereich (Nutzer-Vorgabe 2026-12-14): erst gleicher Bereich, dann
+  // Platzhalter ohne Bereich; einer eines ANDEREN Bereichs nur, wenn im
+  // Formular kein Bereich gewählt ist. Innerhalb dessen bevorzugt passende
+  // Führerschein-Planung (B ja/nein), sonst der älteste.
+  function passendePlatzhalter(
     herkunft: string,
-    mitFuehrerschein: boolean
-  ): PersonalKandidat | null {
+    einsatzbereich: string | null
+  ): PersonalKandidat[][] {
     const frei = kandidaten
       .filter(
         (k) =>
@@ -451,11 +467,41 @@ export default function PersonalplanungPage() {
           k.herkunft === herkunft
       )
       .sort((a, b) => a.erstellt_am.localeCompare(b.erstellt_am));
-    return (
-      frei.find((k) => hatFuehrerscheinB(k) === mitFuehrerschein) ??
-      frei[0] ??
-      null
-    );
+    if (!einsatzbereich) return [frei];
+    return [
+      frei.filter((k) => k.einsatzbereich === einsatzbereich),
+      frei.filter((k) => !k.einsatzbereich),
+    ];
+  }
+  function freierPlatzhalter(
+    herkunft: string,
+    mitFuehrerschein: boolean,
+    einsatzbereich: string | null
+  ): PersonalKandidat | null {
+    for (const stufe of passendePlatzhalter(herkunft, einsatzbereich)) {
+      const k =
+        stufe.find((x) => hatFuehrerscheinB(x) === mitFuehrerschein) ?? stufe[0];
+      if (k) return k;
+    }
+    return null;
+  }
+
+  // Deutsche Meldung für einen Datenbankfehler; bei einer doppelten
+  // Personalnummer mit Namen, Saison und Status dessen, der sie hält.
+  async function fehlerText(error: DbFehler, nr?: string | null): Promise<string> {
+    if (nr && istDublettenFehler(error, "personal_kandidaten_personal_nr_aktiv_key")) {
+      const { data } = await getSupabaseClient()
+        .from("personal_kandidaten")
+        .select("name, vorname, saison_jahr, status")
+        .eq("personal_nr", nr)
+        .in("status", ["geplant", "anreiseliste"])
+        .limit(1);
+      const h = (data as Pick<PersonalKandidat, "name" | "vorname" | "saison_jahr" | "status">[] | null)?.[0];
+      return h
+        ? `Personalnummer ${nr} ist schon vergeben an ${h.name}, ${h.vorname} (Saison ${h.saison_jahr}, ${KANDIDAT_STATUS_TEXT[h.status]}). Bitte eine andere Nummer wählen.`
+        : `Personalnummer ${nr} ist schon für eine andere geplante Person reserviert (evtl. in einem anderen Bereich). Bitte eine andere Nummer wählen.`;
+    }
+    return dbFehlerText(error);
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -467,8 +513,48 @@ export default function PersonalplanungPage() {
     const ziel = platzhalterZielId
       ? kandidaten.find((k) => k.id === platzhalterZielId) ?? null
       : platzhalterErsetzen && form.herkunft
-        ? freierPlatzhalter(form.herkunft, form.fuehrerschein.length > 0)
+        ? freierPlatzhalter(
+            form.herkunft,
+            form.fuehrerschein.length > 0,
+            form.einsatzbereich || null
+          )
         : null;
+    // Rückfragen vor dem Speichern (Nutzer-Vorgabe 2026-12-14): dieselbe
+    // Person schon in dieser Saison geplant? Herkunft/Bereich schon voll?
+    const doppelt = schonGeplant(
+      kandidaten,
+      {
+        saison_jahr: saisonJahr,
+        verknuepfter_employee_id: verknuepfterId,
+        name: form.name,
+        vorname: form.vorname,
+        geburtsdatum: form.geburtsdatum || null,
+      },
+      ziel?.id ?? null
+    );
+    if (
+      doppelt &&
+      !window.confirm(
+        `${doppelt.name}, ${doppelt.vorname}${doppelt.geburtsdatum ? ` (geb. ${formatDatumDE(doppelt.geburtsdatum)})` : ""} ist in Saison ${doppelt.saison_jahr} schon ${KANDIDAT_STATUS_TEXT[doppelt.status]}${doppelt.personal_nr ? ` (Pers.-Nr. ${doppelt.personal_nr})` : ""}. Trotzdem anlegen?`
+      )
+    ) {
+      setSaving(false);
+      return;
+    }
+    if (!ziel) {
+      const voll = vollHinweis({
+        kandidaten: saisonKandidaten,
+        sollBereich,
+        sollHerkunft: form.herkunft ? sollVon(form.herkunft) : 0,
+        saisonJahr,
+        herkunft: form.herkunft || null,
+        einsatzbereich: form.einsatzbereich || null,
+      });
+      if (voll && !window.confirm(voll)) {
+        setSaving(false);
+        return;
+      }
+    }
     // Bereich (Stufe 2): Platzhalter behalten ihren, neue Kandidaten nehmen
     // die gewählte Ansicht bzw. den einzigen erlaubten Bereich.
     const kandidatBereich = ziel?.bereich ?? bereiche.standard;
@@ -510,7 +596,7 @@ export default function PersonalplanungPage() {
         });
     setSaving(false);
     if (error) {
-      setError(error.message);
+      setError(await fehlerText(error, daten.personal_nr));
       return;
     }
     setForm(emptyForm);
@@ -555,7 +641,7 @@ export default function PersonalplanungPage() {
       .update(payload)
       .eq("id", k.id);
     if (error) {
-      setError(error.message);
+      setError(dbFehlerText(error));
       return;
     }
     setKandidaten((prev) =>
@@ -575,7 +661,7 @@ export default function PersonalplanungPage() {
         .from("personal_kandidaten")
         .update(payload)
         .in("id", block);
-      if (error) fehler.push(error.message);
+      if (error) fehler.push(dbFehlerText(error));
     }
     setSammelLaeuft(false);
     if (fehler.length > 0) setError([...new Set(fehler)].join(" · "));
@@ -597,7 +683,7 @@ export default function PersonalplanungPage() {
         .delete()
         .in("id", block)
         .eq("platzhalter", true);
-      if (error) fehler.push(error.message);
+      if (error) fehler.push(dbFehlerText(error));
     }
     setSammelLaeuft(false);
     setAusgewaehlt((prev) => prev.filter((id) => !ids.includes(id)));
@@ -610,7 +696,9 @@ export default function PersonalplanungPage() {
     // diesem Kandidaten (in der angezeigten Reihenfolge, über Gruppen
     // hinweg).
     if (mitShift && letzteAuswahl && letzteAuswahl !== id) {
-      const reihenfolge = gruppen.flatMap((g) => g.liste.map((k) => k.id));
+      const reihenfolge = gruppen.flatMap((g) =>
+        g.liste.filter((k) => k.status !== "abgelehnt").map((k) => k.id)
+      );
       const a = reihenfolge.indexOf(letzteAuswahl);
       const b = reihenfolge.indexOf(id);
       if (a >= 0 && b >= 0) {
@@ -730,7 +818,7 @@ export default function PersonalplanungPage() {
           })
           .eq("id", k.verknuepfter_employee_id);
         if (error) {
-          fehlerListe.push(`${k.name}, ${k.vorname}: ${error.message}`);
+          fehlerListe.push(`${k.name}, ${k.vorname}: ${dbFehlerText(error)}`);
           continue;
         }
         employeeId = k.verknuepfter_employee_id;
@@ -752,7 +840,13 @@ export default function PersonalplanungPage() {
           .single();
         if (error || !data) {
           fehlerListe.push(
-            `${k.name}, ${k.vorname}: ${error?.message ?? "unbekannter Fehler"}`
+            `${k.name}, ${k.vorname}: ${
+              error?.code === "23505"
+                ? `Personalnummer ${k.personal_nr} gibt es im Personalstamm schon – Nummer in der Planung ändern oder mit der Person verknüpfen.`
+                : error
+                  ? dbFehlerText(error)
+                  : "unbekannter Fehler"
+            }`
           );
           continue;
         }
@@ -771,7 +865,7 @@ export default function PersonalplanungPage() {
         .eq("id", k.id);
       if (statusFehler) {
         fehlerListe.push(
-          `${k.name}, ${k.vorname}: aktiviert, aber nicht in die Anreiseliste verschoben - ${statusFehler.message}`
+          `${k.name}, ${k.vorname}: aktiviert, aber nicht in die Anreiseliste verschoben - ${dbFehlerText(statusFehler)}`
         );
       }
 
@@ -785,7 +879,7 @@ export default function PersonalplanungPage() {
             { onConflict: "employee_id,saison_jahr" }
           );
         if (firmaFehler) {
-          fehlerListe.push(`${k.name}, ${k.vorname}: Firma nicht übernommen - ${firmaFehler.message}`);
+          fehlerListe.push(`${k.name}, ${k.vorname}: Firma nicht übernommen - ${dbFehlerText(firmaFehler)}`);
         }
       }
 
@@ -805,7 +899,7 @@ export default function PersonalplanungPage() {
           }
         );
         if (anmeldenFehler) {
-          fehlerListe.push(`${k.name}, ${k.vorname}: ${anmeldenFehler.message}`);
+          fehlerListe.push(`${k.name}, ${k.vorname}: ${dbFehlerText(anmeldenFehler)}`);
         }
       }
 
@@ -838,7 +932,7 @@ export default function PersonalplanungPage() {
           } else if (error.code === "23505") {
             platziert = true; // schon einer Wohneinheit zugeordnet
           } else {
-            fehlerListe.push(`${k.name}: Zuordnung – ${error.message}`);
+            fehlerListe.push(`${k.name}: Zuordnung – ${dbFehlerText(error)}`);
             platziert = true;
           }
           break;
@@ -905,7 +999,7 @@ export default function PersonalplanungPage() {
       .update(payload)
       .eq("id", k.id);
     if (error) {
-      setError(error.message);
+      setError(dbFehlerText(error));
       return;
     }
     setKandidaten((prev) =>
@@ -929,7 +1023,7 @@ export default function PersonalplanungPage() {
         .from("personal_kandidaten")
         .update({ geplante_ankunft: datum })
         .in("id", block);
-      if (error) fehler.push(error.message);
+      if (error) fehler.push(dbFehlerText(error));
     }
     setTerminLaeuft(false);
     if (fehler.length > 0) {
@@ -965,17 +1059,17 @@ export default function PersonalplanungPage() {
     });
   }
 
-  // Personalnummer schon vergeben? (Personalstamm + nicht stornierte
-  // Kandidaten, außer dem Kandidaten selbst)
+  // Personalnummer schon vergeben? (Personalstamm + aktive Kandidaten, außer
+  // dem Kandidaten selbst)
   function nrVergebenAn(nr: string, ausserKandidat: string | null): string | null {
     const t = nr.trim().toLowerCase();
     if (!t) return null;
     const e = employees.find((x) => x.personal_nr.trim().toLowerCase() === t);
     if (e) return `${e.name}, ${e.vorname} (Personal)`;
     const k = kandidaten.find(
-      (x) => x.id !== ausserKandidat && x.status !== "storniert" && (x.personal_nr ?? "").trim().toLowerCase() === t
+      (x) => x.id !== ausserKandidat && istAktivePlanung(x) && (x.personal_nr ?? "").trim().toLowerCase() === t
     );
-    return k ? `${k.name}, ${k.vorname} (bereits geplant)` : null;
+    return k ? `${k.name}, ${k.vorname} (Saison ${k.saison_jahr}, ${KANDIDAT_STATUS_TEXT[k.status]})` : null;
   }
   function naechsteFreieFuer(nr: string): string | null {
     const n = parsePersonalNrNummer(nr);
@@ -1018,7 +1112,7 @@ export default function PersonalplanungPage() {
       .eq("id", bearbeitenId);
     setSaving(false);
     if (error) {
-      setError(error.message);
+      setError(await fehlerText(error, neueNr ?? k?.personal_nr));
       return;
     }
     setBearbeitenId(null);
@@ -1045,20 +1139,72 @@ export default function PersonalplanungPage() {
       .delete()
       .eq("id", k.id);
     if (error) {
-      setError(error.message);
+      setError(dbFehlerText(error));
       return;
     }
     setAusgewaehlt((prev) => prev.filter((x) => x !== k.id));
     load();
   }
 
-  // Alle nicht stornierten Kandidaten des gewählten Saisonjahres (für
-  // Soll/Zeitstrahl - inkl. der schon auf der Anreiseliste) und die noch
-  // geplanten davon (Namensliste).
+  // Ablehnen statt löschen (Nutzer-Vorgabe 2026-12-14): die Person bleibt
+  // ausgegraut stehen, zählt nirgends mit und erscheint im Excel für den
+  // Vermittler unter "Nicht berücksichtigt". Der Grund ist nur intern.
+  // Platzhalter können nicht abgelehnt werden (nur entfernen).
+  async function ablehnen(ziele: PersonalKandidat[]) {
+    const ok = ziele.filter((k) => k.status === "geplant" && !k.platzhalter);
+    if (ok.length === 0) {
+      setError("Nur geplante Personen mit Namen lassen sich ablehnen – Platzhalter bitte entfernen.");
+      return;
+    }
+    const grund = window.prompt(
+      `${ok.length === 1 ? `${ok[0].name}, ${ok[0].vorname}` : `${ok.length} Personen`} ablehnen?${ok.length < ziele.length ? ` (${ziele.length - ok.length} Platzhalter werden übersprungen)` : ""}\n\nGrund (optional, nur intern – steht NICHT im Excel für den Vermittler):`,
+      ""
+    );
+    if (grund === null) return;
+    setSammelLaeuft(true);
+    setError(null);
+    const fehler: string[] = [];
+    for (const block of inBloecken(ok.map((k) => k.id))) {
+      const { error } = await getSupabaseClient()
+        .from("personal_kandidaten")
+        .update({ status: "abgelehnt", abgelehnt_grund: grund.trim() || null })
+        .in("id", block)
+        .eq("status", "geplant")
+        .eq("platzhalter", false);
+      if (error) fehler.push(dbFehlerText(error));
+    }
+    setSammelLaeuft(false);
+    const ids = ok.map((k) => k.id);
+    setAusgewaehlt((prev) => prev.filter((x) => !ids.includes(x)));
+    if (fehler.length > 0) setError([...new Set(fehler)].join(" · "));
+    load();
+  }
+
+  async function ablehnungZuruecknehmen(k: PersonalKandidat) {
+    setError(null);
+    const { error } = await getSupabaseClient()
+      .from("personal_kandidaten")
+      .update({ status: "geplant" })
+      .eq("id", k.id)
+      .eq("status", "abgelehnt");
+    if (error) {
+      setError(await fehlerText(error, k.personal_nr));
+      return;
+    }
+    load();
+  }
+
+  // Alle aktiven (nicht stornierten, nicht abgelehnten) Kandidaten des
+  // gewählten Saisonjahres (für Soll/Zeitstrahl - inkl. der schon auf der
+  // Anreiseliste) und die noch geplanten davon (Namensliste). Abgelehnte
+  // getrennt - sie zählen nirgends mit.
   const saisonKandidaten = kandidaten.filter(
-    (k) => k.saison_jahr === saisonJahr && k.status !== "storniert"
+    (k) => k.saison_jahr === saisonJahr && istAktivePlanung(k)
   );
   const geplante = saisonKandidaten.filter((k) => k.status === "geplant");
+  const abgelehnte = kandidaten.filter(
+    (k) => k.saison_jahr === saisonJahr && k.status === "abgelehnt"
+  );
   const saisonJahre = [
     ...new Set([
       heuteJahr,
@@ -1075,8 +1221,10 @@ export default function PersonalplanungPage() {
     : null;
   const freieAutoPlatzhalter =
     !platzhalterZielId && form.herkunft
-      ? geplante.filter((k) => k.platzhalter && k.herkunft === form.herkunft)
-          .length
+      ? passendePlatzhalter(form.herkunft, form.einsatzbereich || null).reduce(
+          (sm, stufe) => sm + stufe.length,
+          0
+        )
       : 0;
 
   // Geplante Personen dieser Saison mit dem Standard-Mindestlohn eines
@@ -1103,7 +1251,7 @@ export default function PersonalplanungPage() {
         .from("personal_kandidaten")
         .update({ stundenlohn: mindestlohnSaison })
         .in("id", block);
-      if (error) fehler.push(error.message);
+      if (error) fehler.push(dbFehlerText(error));
     }
     setSammelLaeuft(false);
     if (fehler.length > 0) setError([...new Set(fehler)].join(" · "));
@@ -1123,13 +1271,14 @@ export default function PersonalplanungPage() {
 
   const gruppen = useMemo(() => {
     const buckets = new Map<string, PersonalKandidat[]>();
+    const basis = zeigeAbgelehnte ? [...geplante, ...abgelehnte] : geplante;
     const gefiltert = bereichFilter
-      ? geplante.filter((k) =>
+      ? basis.filter((k) =>
           bereichFilter === "__ohne__"
             ? !k.einsatzbereich
             : k.einsatzbereich === bereichFilter
         )
-      : geplante;
+      : basis;
     for (const k of gefiltert) {
       const key = k.herkunft ?? "__ohne__";
       if (!buckets.has(key)) buckets.set(key, []);
@@ -1146,7 +1295,8 @@ export default function PersonalplanungPage() {
     const bereichRang = new Map(einsatzbereiche.map((b, i) => [b.wert, i]));
     const rangBereich = (k: PersonalKandidat) =>
       k.einsatzbereich ? bereichRang.get(k.einsatzbereich) ?? 998 : 999;
-    const rang = (k: PersonalKandidat) => (k.reserve ? 2 : 0);
+    const rang = (k: PersonalKandidat) =>
+      k.status === "abgelehnt" ? 3 : k.reserve ? 2 : 0;
     return keys.map((key) => ({
       key,
       anzeige: key === "__ohne__" ? "Ohne Herkunft" : key,
@@ -1162,7 +1312,7 @@ export default function PersonalplanungPage() {
             a.erstellt_am.localeCompare(b.erstellt_am)
         ),
     }));
-  }, [geplante, herkuenfte, einsatzbereiche, bereichFilter]);
+  }, [geplante, abgelehnte, zeigeAbgelehnte, herkuenfte, einsatzbereiche, bereichFilter]);
 
   function schwarzeListeVon(empId: string | null) {
     if (!empId) return null;
@@ -1212,6 +1362,10 @@ export default function PersonalplanungPage() {
           tatsächlich anreisen. Personalnummern werden dabei nur reserviert,
           nicht final vergeben – Kandidaten lassen sich jederzeit ohne
           Begründung wieder entfernen, die Nummer ist dann sofort wieder frei.
+          Wer nicht genommen wird, lässt sich stattdessen „ablehnen“: die
+          Person bleibt ausgegraut sichtbar, zählt nirgends mit, gibt ihre
+          Nummer frei und steht im Excel für den Vermittler unter „Nicht
+          berücksichtigt“.
           Ein „neu" neben dem Namen zeigt Personen, die noch nie hier
           waren. Über „Anreise vorbereiten" wird aus einem Kandidaten
           ein echter Mitarbeiter unter „Personal" und er wandert in die{" "}
@@ -1272,7 +1426,9 @@ export default function PersonalplanungPage() {
             herkuenfte={herkuenfte}
             einsatzbereiche={einsatzbereiche}
             kandidaten={saisonKandidaten}
+            abgelehnte={abgelehnte}
             sollPlan={sollPlan}
+            sollBereich={sollBereich}
             zeitraeume={zeitraeume}
             canEdit={canEdit}
             bereich={bereiche.standard}
@@ -1712,6 +1868,22 @@ export default function PersonalplanungPage() {
           >
             Zusagen
           </button>
+          {ausgewaehlt.some((id) => {
+            const k = kandidaten.find((x) => x.id === id);
+            return k && !k.platzhalter && k.status === "geplant";
+          }) && (
+            <button
+              type="button"
+              className="btn-secondary text-xs"
+              disabled={sammelLaeuft}
+              title="Markierte Personen ablehnen (bleiben ausgegraut sichtbar, zählen nicht mehr mit)"
+              onClick={() =>
+                ablehnen(kandidaten.filter((k) => ausgewaehlt.includes(k.id)))
+              }
+            >
+              Ablehnen
+            </button>
+          )}
           {ausgewaehlt.some(
             (id) => kandidaten.find((k) => k.id === id)?.platzhalter
           ) && (
@@ -1745,7 +1917,7 @@ export default function PersonalplanungPage() {
 
       {ansicht !== "liste" ? null : loading ? (
         <p className="text-neutral-500">Lädt…</p>
-      ) : geplante.length === 0 ? (
+      ) : geplante.length === 0 && abgelehnte.length === 0 ? (
         <p className="text-sm text-neutral-500">
           Keine geplanten Kandidaten für die Saison {saisonJahr}. Mit Zahlen
           der Vermittler planen: Ansicht „Soll &amp; Übersicht" → Platzhalter
@@ -1776,6 +1948,16 @@ export default function PersonalplanungPage() {
               >
                 Anreise für ALLE setzen
               </button>
+            )}
+            {abgelehnte.length > 0 && (
+              <label className="flex items-center gap-1 text-xs text-neutral-600">
+                <input
+                  type="checkbox"
+                  checked={zeigeAbgelehnte}
+                  onChange={(e) => setZeigeAbgelehnte(e.target.checked)}
+                />
+                Abgelehnte zeigen ({abgelehnte.length})
+              </label>
             )}
             {canEdit && veralteterLohn.length > 0 && mindestlohnSaison !== null && (
               <button
@@ -1893,7 +2075,8 @@ export default function PersonalplanungPage() {
               };
             })();
             const diff = stat ? stat.zu - stat.soll : 0;
-            const nAusgewaehlt = g.liste.filter((k) => ausgewaehlt.includes(k.id)).length;
+            const waehlbar = g.liste.filter((k) => k.status !== "abgelehnt");
+            const nAusgewaehlt = waehlbar.filter((k) => ausgewaehlt.includes(k.id)).length;
             const strich = <span className="text-neutral-300">–</span>;
             return (
           <div key={g.key} className={`flex flex-col gap-2 ${zu ? "" : "mb-4"}`}>
@@ -1904,11 +2087,12 @@ export default function PersonalplanungPage() {
                     type="checkbox"
                     aria-label={`alle aus ${g.anzeige} auswählen`}
                     title="alle dieser Gruppe auswählen"
-                    checked={nAusgewaehlt === g.liste.length}
+                    checked={waehlbar.length > 0 && nAusgewaehlt === waehlbar.length}
+                    disabled={waehlbar.length === 0}
                     ref={(el) => {
-                      if (el) el.indeterminate = nAusgewaehlt > 0 && nAusgewaehlt < g.liste.length;
+                      if (el) el.indeterminate = nAusgewaehlt > 0 && nAusgewaehlt < waehlbar.length;
                     }}
-                    onChange={() => toggleGruppeAuswahl(g.liste)}
+                    onChange={() => toggleGruppeAuswahl(waehlbar)}
                   />
                 )}
               </span>
@@ -1990,11 +2174,11 @@ export default function PersonalplanungPage() {
                         <button
                           type="button"
                           className="flex items-center gap-2 px-3 py-2 text-left hover:bg-emerald-50"
-                          title="Excel-Liste der Zugesagten (inkl. schon auf der Anreiseliste, ohne Reserve) zum Verschicken an den Vermittler – ohne Personalnummer, Lohn und Notizen"
+                          title="Excel zum Verschicken an den Vermittler: Zugesagte (inkl. schon auf der Anreiseliste), Reserve und nicht Berücksichtigte – ohne Personalnummer, Lohn, Notizen und ohne Ablehnungsgrund"
                           onClick={() => {
                             setGruppenMenue(null);
                             if (zusagenExportieren(kandidaten, g.key, saisonJahr) === 0)
-                              window.alert(`Für ${g.anzeige} gibt es noch keine zugesagten Personen mit Namen.`);
+                              window.alert(`Für ${g.anzeige} gibt es noch keine Personen mit Namen.`);
                           }}
                         >
                           <Download className="h-4 w-4 text-neutral-500" /> Excel für Vermittler
@@ -2044,12 +2228,15 @@ export default function PersonalplanungPage() {
                   );
                   const platzhalterNr =
                     g.liste.filter((x) => x.platzhalter).indexOf(k) + 1;
+                  const abgelehnt = k.status === "abgelehnt";
+                  // abgelehnte Zeilen: nur ansehen, zurücknehmen oder entfernen
+                  const ed = canEdit && !abgelehnt;
                   return (
                     <Fragment key={k.id}>
                     <tr
-                      className={k.reserve ? "opacity-60" : undefined}
+                      className={abgelehnt ? "text-neutral-400 opacity-60" : k.reserve ? "opacity-60" : undefined}
                       style={
-                        k.einsatzbereich
+                        k.einsatzbereich && !abgelehnt
                           ? {
                               backgroundColor: `${bereichFarbe(einsatzbereiche, k.einsatzbereich)}1f`,
                             }
@@ -2062,6 +2249,7 @@ export default function PersonalplanungPage() {
                             borderLeft: `5px solid ${k.einsatzbereich ? bereichFarbe(einsatzbereiche, k.einsatzbereich) : "transparent"}`,
                           }}
                         >
+                          {!abgelehnt && (
                           <input
                             type="checkbox"
                             title="Shift-Klick markiert einen ganzen Bereich"
@@ -2069,6 +2257,7 @@ export default function PersonalplanungPage() {
                             readOnly
                             onClick={(e) => toggleAusgewaehlt(k.id, e.shiftKey)}
                           />
+                          )}
                         </td>
                       )}
                       <td
@@ -2101,13 +2290,21 @@ export default function PersonalplanungPage() {
                         ) : (
                           k.name
                         )}
-                        {k.reserve && (
+                        {k.reserve && !abgelehnt && (
                           <span className="ml-1.5 rounded bg-neutral-200 px-1 py-0.5 align-middle text-[10px] font-semibold uppercase text-neutral-700">
                             Reserve
                           </span>
                         )}
+                        {abgelehnt && (
+                          <span
+                            className="ml-1.5 rounded bg-neutral-200 px-1 py-0.5 align-middle text-[10px] font-semibold uppercase text-neutral-700"
+                            title={`Abgelehnt${k.abgelehnt_am ? ` am ${formatDatumDE(k.abgelehnt_am.slice(0, 10))}` : ""}${k.abgelehnt_grund ? ` – Grund (intern): ${k.abgelehnt_grund}` : ""}`}
+                          >
+                            abgelehnt
+                          </span>
+                        )}
                         {(() => {
-                          if (k.verknuepfter_employee_id) return null;
+                          if (k.verknuepfter_employee_id || abgelehnt) return null;
                           const aehnlich = aehnlicheZu(k);
                           if (aehnlich.length === 0) {
                             return (
@@ -2139,7 +2336,7 @@ export default function PersonalplanungPage() {
                         ] as const
                       ).map(([feld, typ]) => (
                         <td key={feld}>
-                          {canEdit ? (
+                          {ed ? (
                             <input
                               key={`${k.id}-${feld}-${k[feld] ?? ""}`}
                               type={typ}
@@ -2158,7 +2355,7 @@ export default function PersonalplanungPage() {
                         </td>
                       ))}
                       <td>
-                        {canEdit ? (
+                        {ed ? (
                           <select
                             value={k.einsatzbereich ?? ""}
                             onChange={(e) =>
@@ -2182,7 +2379,7 @@ export default function PersonalplanungPage() {
                         {k.firma ? firmaKurz(firmen, k.firma) : "Standard"}
                       </td>
                       <td>
-                        {k.platzhalter && canEdit ? (
+                        {k.platzhalter && ed ? (
                           <label
                             className="flex items-center gap-1 text-xs"
                             title="Für diesen Platzhalter eine Person mit Führerschein B einplanen"
@@ -2208,7 +2405,7 @@ export default function PersonalplanungPage() {
                         )}
                       </td>
                       <td>
-                        {canEdit ? (
+                        {ed ? (
                           <input
                             type="checkbox"
                             checked={k.reserve}
@@ -2247,7 +2444,7 @@ export default function PersonalplanungPage() {
                       {canEdit && (
                         <td>
                           <div className="flex gap-1">
-                            {!k.platzhalter && (
+                            {!k.platzhalter && !abgelehnt && (
                             <button
                               type="button"
                               className="btn-secondary px-2 py-1"
@@ -2261,6 +2458,29 @@ export default function PersonalplanungPage() {
                             >
                               <Pencil className="h-4 w-4" />
                             </button>
+                            )}
+                            {!k.platzhalter && !abgelehnt && (
+                              <button
+                                type="button"
+                                className="btn-secondary px-2 py-1"
+                                title="Ablehnen (bleibt ausgegraut sichtbar, zählt nicht mehr mit; im Excel unter „Nicht berücksichtigt“)"
+                                aria-label="Ablehnen"
+                                disabled={sammelLaeuft}
+                                onClick={() => ablehnen([k])}
+                              >
+                                <UserX className="h-4 w-4" />
+                              </button>
+                            )}
+                            {abgelehnt && (
+                              <button
+                                type="button"
+                                className="btn-secondary px-2 py-1"
+                                title="Ablehnung zurücknehmen (wieder geplant)"
+                                aria-label="Ablehnung zurücknehmen"
+                                onClick={() => ablehnungZuruecknehmen(k)}
+                              >
+                                <Undo2 className="h-4 w-4" />
+                              </button>
                             )}
                             <button
                               type="button"

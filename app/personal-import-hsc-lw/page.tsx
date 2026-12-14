@@ -54,7 +54,8 @@ const KLAERUNG_TEXT: Record<LwKlaerungArt, string> = {
   nicht_in_hsc: "In keinem der beiden Exporte gefunden. Bleibt unverändert (Nummer ggf. mit „-alt“).",
 };
 
-const KANDIDAT_AKTIV = (status: string) => status !== "storniert";
+// storniert und abgelehnt halten keine Personalnummer mehr (Migration 2026-12-14)
+const KANDIDAT_AKTIV = (status: string) => status !== "storniert" && status !== "abgelehnt";
 
 function firmaRaten(dateiname: string): string {
   const n = dateiname
