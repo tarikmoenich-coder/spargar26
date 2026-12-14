@@ -33,7 +33,7 @@ import {
   type EmployeeSaisonHistorieAgg,
   type Herkunft,
   type PersonalKandidat,
-  type PersonalSollBereich,
+  type EinsatzbereichSoll,
   type UnterkunftHerkunftKontingent,
   type UnterkunftHerkunftPlan,
   type VerpflegungsSatz,
@@ -151,7 +151,7 @@ export default function PersonalplanungPage() {
   );
   const [einsatzbereiche, setEinsatzbereiche] = useState<Einsatzbereich[]>([]);
   const [sollPlan, setSollPlan] = useState<UnterkunftHerkunftPlan[]>([]);
-  const [sollBereich, setSollBereich] = useState<PersonalSollBereich[]>([]);
+  const [sollBereich, setSollBereich] = useState<EinsatzbereichSoll[]>([]);
   // Abgelehnte (Status 'abgelehnt') ausgegraut in der Namensliste zeigen.
   const [zeigeAbgelehnte, setZeigeAbgelehnte] = useState(false);
   const [zeitraeume, setZeitraeume] = useState<EinsatzbereichZeitraum[]>([]);
@@ -227,9 +227,9 @@ export default function PersonalplanungPage() {
       supabase.from("unterkunft_herkunft_plan").select("*"),
       supabase.from("einsatzbereich_zeitraum").select("*"),
       supabase.from("firma").select("*").order("reihenfolge"),
-      supabase.from("personal_soll_bereich").select("*"),
+      supabase.from("einsatzbereich_soll").select("*"),
     ]);
-    setSollBereich((sbData as PersonalSollBereich[]) ?? []);
+    setSollBereich((sbData as EinsatzbereichSoll[]) ?? []);
     setZeitraeume((zrData as EinsatzbereichZeitraum[]) ?? []);
     setFirmen((firmaData as Firma[]) ?? []);
     setEinsatzbereiche((ebData as Einsatzbereich[]) ?? []);

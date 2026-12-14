@@ -7,10 +7,9 @@
 // zugesagte Personen (Namen + Platzhalter, ohne Reserve), die
 // Führerschein-Quote (pro 5 Personen einer mit B) und Platzhalter zum
 // Planen, solange die Vermittler nur Zahlen schicken.
-// Seit 2026-12-14 (Nutzer-Vorgabe) zusätzlich Soll je Herkunft ×
-// Einsatzbereich (personal_soll_bereich): Sobald für eine Herkunft
-// Bereichszahlen stehen, ist ihr Herkunft-Soll deren Summe (Trigger in der
-// Datenbank) und hier nicht mehr direkt änderbar.
+// Seit 2026-12-14 (Nutzer-Vorgabe) zusätzlich EIN Soll je Einsatzbereich
+// und Saison über alle Herkünfte (einsatzbereich_soll), eingetragen neben
+// den Saisonzeiträumen. Unabhängig vom Soll je Herkunft.
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
@@ -26,10 +25,10 @@ import {
 } from "@/lib/personalplanung";
 import type {
   Einsatzbereich,
+  EinsatzbereichSoll,
   EinsatzbereichZeitraum,
   Herkunft,
   PersonalKandidat,
-  PersonalSollBereich,
   UnterkunftHerkunftPlan,
 } from "@/lib/types";
 
@@ -43,15 +42,13 @@ interface Props {
   // Zusätzlich die Abgelehnten - nur für das Excel an den Vermittler.
   abgelehnte: PersonalKandidat[];
   sollPlan: UnterkunftHerkunftPlan[];
-  sollBereich: PersonalSollBereich[];
+  sollBereich: EinsatzbereichSoll[];
   zeitraeume: EinsatzbereichZeitraum[];
   canEdit: boolean;
   // Geschäftsbereich neuer Platzhalter (Stufe 2)
   bereich: string;
   onGeaendert: () => void;
 }
-
-const OHNE = "__ohne__";
 
 interface Zeile {
   herkunft: string;
@@ -91,10 +88,10 @@ export default function PersonalplanungSoll({
   const sollVon = (h: string) =>
     sollPlan.find((p) => p.saison_jahr === saisonJahr && p.herkunft === h)
       ?.soll_anzahl ?? 0;
-  const bereichZeilen = sollBereich.filter((s) => s.saison_jahr === saisonJahr);
-  const hatBereichSoll = (h: string) => bereichZeilen.some((s) => s.herkunft === h);
-  const bereichSollVon = (h: string, b: string) =>
-    bereichZeilen.find((s) => s.herkunft === h && s.einsatzbereich === b) ?? null;
+  // Soll eines Einsatzbereichs in dieser Saison (null = kein Soll gesetzt).
+  const bereichSoll = (b: string) =>
+    sollBereich.find((s) => s.saison_jahr === saisonJahr && s.einsatzbereich === b)
+      ?.soll_anzahl ?? null;
 
   const zeilen: Zeile[] = herkuenfte.map((h) => {
     const liste = kandidaten.filter((k) => k.herkunft === h.wert);
@@ -156,27 +153,26 @@ export default function PersonalplanungSoll({
     onGeaendert();
   }
 
-  // Soll einer Zelle Herkunft × Einsatzbereich: Zahl (auch 0) speichern,
-  // leeres Feld entfernt die Zeile.
-  async function bereichSollSpeichern(herkunft: string, b: string, wert: string) {
-    const alt = bereichSollVon(herkunft, b);
+  // Soll eines Einsatzbereichs: Zahl (auch 0) speichern, leeres Feld
+  // entfernt das Soll.
+  async function bereichSollSpeichern(b: string, wert: string) {
+    const alt = bereichSoll(b);
     const leer = wert.trim() === "";
     const neu = Math.max(0, Math.round(Number(wert) || 0));
-    if (leer ? !alt : alt?.soll_anzahl === neu) return;
+    if (leer ? alt === null : alt === neu) return;
     setFehler(null);
     const supabase = getSupabaseClient();
     const { error } = leer
       ? await supabase
-          .from("personal_soll_bereich")
+          .from("einsatzbereich_soll")
           .delete()
           .eq("saison_jahr", saisonJahr)
-          .eq("herkunft", herkunft)
           .eq("einsatzbereich", b)
       : await supabase
-          .from("personal_soll_bereich")
+          .from("einsatzbereich_soll")
           .upsert(
-            { saison_jahr: saisonJahr, herkunft, einsatzbereich: b, soll_anzahl: neu },
-            { onConflict: "saison_jahr,herkunft,einsatzbereich" }
+            { saison_jahr: saisonJahr, einsatzbereich: b, soll_anzahl: neu },
+            { onConflict: "saison_jahr,einsatzbereich" }
           );
     if (error) {
       setFehler(dbFehlerText(error));
@@ -277,25 +273,16 @@ export default function PersonalplanungSoll({
     else onGeaendert();
   }
 
-  // Soll & Ist je Herkunft × Einsatzbereich (Ist = zugesagte Personen inkl.
-  // Platzhalter, ohne Reserve).
+  // Ist je Einsatzbereich (zugesagt inkl. Platzhalter, ohne Reserve; über
+  // alle Herkünfte). b = null -> ohne Einsatzbereich.
   const zugesagteAlle = kandidaten.filter(istZugesagt);
-  const istVon = (h: string, b: string | null) =>
-    zugesagteAlle.filter(
-      (k) =>
-        (h === OHNE ? !k.herkunft : k.herkunft === h) &&
-        (b === null ? !k.einsatzbereich : k.einsatzbereich === b)
-    ).length;
-  const matrixZeilen = herkuenfte
-    .map((h) => h.wert)
-    .filter(
-      (h) =>
-        canEdit ||
-        hatBereichSoll(h) ||
-        zugesagteAlle.some((k) => k.herkunft === h)
-    );
-  if (zugesagteAlle.some((k) => !k.herkunft)) matrixZeilen.push(OHNE);
-  const ohneBereichSichtbar = zugesagteAlle.some((k) => !k.einsatzbereich);
+  const istBereich = (b: string | null) =>
+    zugesagteAlle.filter((k) => (b === null ? !k.einsatzbereich : k.einsatzbereich === b))
+      .length;
+  const sollGesetzt = einsatzbereiche
+    .map((b) => bereichSoll(b.wert))
+    .filter((x): x is number => x !== null);
+  const sollSumme = sollGesetzt.length ? sollGesetzt.reduce((a, x) => a + x, 0) : null;
   // Farbe nur bei Abweichung (ruhige Liste): fehlt noch -> bernstein,
   // zu viele -> beere.
   const abweichung = (ist: number, soll: number | null) =>
@@ -309,172 +296,11 @@ export default function PersonalplanungSoll({
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h2 className="text-base font-semibold text-emerald-800">
-          Soll &amp; Ist je Einsatzbereich – Saison {saisonJahr}
-        </h2>
-        <p className="text-sm text-neutral-500">
-          Je Herkunft und Einsatzbereich: Ist (zugesagt inkl. Platzhalter, ohne
-          Reserve) / Soll. Sobald für eine Herkunft Zahlen je Einsatzbereich
-          stehen, ist ihr Soll die Summe daraus (gilt auch für die
-          Bettenplanung). Feld leeren = kein Soll für diesen Bereich. Den
-          Einsatzbereich einer Person setzt du in der Namensliste.
-        </p>
-        {fehler && (
-          <p className="text-sm font-medium text-beere-600">⚠ {fehler}</p>
-        )}
-        {matrixZeilen.length === 0 ? (
-          <p className="text-sm text-neutral-500">
-            Noch keine Planung für {saisonJahr}.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table>
-              <thead>
-                <tr>
-                  <th>Herkunft</th>
-                  {einsatzbereiche.map((b) => (
-                    <th key={b.wert}>
-                      <span className="flex items-center gap-1">
-                        <span
-                          className="inline-block h-3 w-3 rounded-sm"
-                          style={{ background: bereichFarbe(einsatzbereiche, b.wert) }}
-                        />
-                        {b.wert}
-                      </span>
-                    </th>
-                  ))}
-                  {ohneBereichSichtbar && (
-                    <th title="Zugesagte Personen ohne Einsatzbereich (kein Soll möglich)">
-                      ohne Bereich
-                    </th>
-                  )}
-                  <th>Summe</th>
-                </tr>
-              </thead>
-              <tbody>
-                {matrixZeilen.map((h) => {
-                  const istSumme = istVon(h, null) + einsatzbereiche.reduce((sm, b) => sm + istVon(h, b.wert), 0);
-                  const mitSoll = h !== OHNE && hatBereichSoll(h);
-                  const sollSumme = mitSoll
-                    ? bereichZeilen
-                        .filter((z) => z.herkunft === h)
-                        .reduce((sm, z) => sm + z.soll_anzahl, 0)
-                    : null;
-                  return (
-                    <tr key={h}>
-                      <td className="font-medium">
-                        {h === OHNE ? "ohne Herkunft" : h}
-                      </td>
-                      {einsatzbereiche.map((b) => {
-                        const ist = istVon(h, b.wert);
-                        const zeile = h === OHNE ? null : bereichSollVon(h, b.wert);
-                        const soll = zeile?.soll_anzahl ?? null;
-                        const fehlt = soll !== null ? soll - ist : 0;
-                        return (
-                          <td key={b.wert} className="whitespace-nowrap tabular-nums">
-                            <span
-                              className={abweichung(ist, soll)}
-                              title={
-                                soll === null
-                                  ? "Ist (kein Soll gesetzt)"
-                                  : fehlt > 0
-                                    ? `Es fehlen noch ${fehlt}`
-                                    : fehlt < 0
-                                      ? `${-fehlt} mehr als Soll`
-                                      : "Soll erreicht"
-                              }
-                            >
-                              {ist || (soll === null ? "—" : 0)}
-                            </span>
-                            {h !== OHNE && (canEdit || soll !== null) && (
-                              <span className="text-neutral-400"> / </span>
-                            )}
-                            {h !== OHNE &&
-                              (canEdit ? (
-                                <input
-                                  key={`${saisonJahr}-${h}-${b.wert}-${soll ?? ""}`}
-                                  type="number"
-                                  min={0}
-                                  className="w-14"
-                                  aria-label={`Soll ${b.wert} für ${h}`}
-                                  defaultValue={soll ?? ""}
-                                  placeholder="–"
-                                  onBlur={(e) => bereichSollSpeichern(h, b.wert, e.target.value)}
-                                />
-                              ) : (
-                                soll ?? ""
-                              ))}
-                            {canEdit && fehlt > 0 && (
-                              <button
-                                type="button"
-                                className="ml-1 text-xs text-emerald-700 underline"
-                                disabled={laeuft}
-                                title={`${fehlt} Platzhalter für ${b.wert} (${h}) anlegen`}
-                                onClick={() => platzhalterAnlegen(h, fehlt, b.wert)}
-                              >
-                                +{fehlt}
-                              </button>
-                            )}
-                          </td>
-                        );
-                      })}
-                      {ohneBereichSichtbar && (
-                        <td
-                          className={`tabular-nums ${istVon(h, null) > 0 && mitSoll ? "text-amber-700" : ""}`}
-                          title={
-                            istVon(h, null) > 0 && mitSoll
-                              ? "Diese Personen zählen in keinem Bereichs-Soll - Einsatzbereich in der Namensliste setzen"
-                              : undefined
-                          }
-                        >
-                          {istVon(h, null) || "—"}
-                        </td>
-                      )}
-                      <td className="whitespace-nowrap font-medium tabular-nums">
-                        <span className={abweichung(istSumme, sollSumme)}>{istSumme}</span>
-                        {sollSumme !== null && (
-                          <span className="text-neutral-500"> / {sollSumme}</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-                <tr className="border-t-2 border-linie font-semibold">
-                  <td>Summe</td>
-                  {einsatzbereiche.map((b) => {
-                    const ist = matrixZeilen.reduce((sm, h) => sm + istVon(h, b.wert), 0);
-                    const zeilen = bereichZeilen.filter((z) => z.einsatzbereich === b.wert);
-                    const soll = zeilen.length
-                      ? zeilen.reduce((sm, z) => sm + z.soll_anzahl, 0)
-                      : null;
-                    return (
-                      <td key={b.wert} className="whitespace-nowrap tabular-nums">
-                        <span className={abweichung(ist, soll)}>{ist}</span>
-                        {soll !== null && (
-                          <span className="font-normal text-neutral-500"> / {soll}</span>
-                        )}
-                      </td>
-                    );
-                  })}
-                  {ohneBereichSichtbar && (
-                    <td className="tabular-nums">
-                      {matrixZeilen.reduce((sm, h) => sm + istVon(h, null), 0)}
-                    </td>
-                  )}
-                  <td className="tabular-nums">{zugesagteAlle.length}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <h2 className="text-base font-semibold text-emerald-800">
           Soll je Herkunft – Saison {saisonJahr}
         </h2>
         <p className="text-sm text-neutral-500">
           Soll = wie viele Personen du von der Herkunft bzw. dem Vermittler
-          haben möchtest (mit Σ: Summe der Einsatzbereiche oben). Dieselbe Zahl gilt in der Herkunfts-Bettenplanung
+          haben möchtest. Dieselbe Zahl gilt in der Herkunfts-Bettenplanung
           der Unterkünfte. Zugesagt = Namen + Platzhalter, ohne Reserve.
           Führerschein-Ziel: pro 5 Personen eine mit Klasse B (aufgerundet,
           bezogen auf das Soll; BE/C/CE zählen mit).
@@ -514,12 +340,7 @@ export default function PersonalplanungSoll({
                   <tr key={z.herkunft} className={leer ? "text-neutral-400" : ""}>
                     <td className="font-medium">{z.herkunft}</td>
                     <td>
-                      {hatBereichSoll(z.herkunft) ? (
-                        <span title="Summe der Einsatzbereiche (oben) - dort ändern">
-                          {z.soll}
-                          <span className="ml-1 text-xs text-neutral-400">Σ</span>
-                        </span>
-                      ) : canEdit ? (
+                      {canEdit ? (
                         <input
                           key={`${saisonJahr}-${z.herkunft}-${z.soll}`}
                           type="number"
@@ -670,12 +491,16 @@ export default function PersonalplanungSoll({
 
       <div className="flex flex-col gap-2">
         <h2 className="text-base font-semibold text-emerald-800">
-          Saisonzeiträume der Einsatzbereiche – {saisonJahr}
+          Saisonzeiträume &amp; Soll der Einsatzbereiche – {saisonJahr}
         </h2>
         <p className="text-sm text-neutral-500">
           Von–Bis je Einsatzbereich (z.B. Spargel, Erdbeeren, Zuckermais). Erscheint im
           Anreise-Zeitstrahl als Balken über den Säulen. Leer lassen, wenn ein
           Einsatzbereich keinen festen Zeitraum hat; beide Felder leeren entfernt ihn.
+          Soll = wie viele Personen du für den Einsatzbereich insgesamt brauchst
+          (über alle Herkünfte); Ist = zugesagt inkl. Platzhalter, ohne Reserve.
+          Soll-Feld leeren = kein Soll. Den Einsatzbereich einer Person setzt du in
+          der Namensliste.
         </p>
         <div className="overflow-x-auto">
           <table>
@@ -685,12 +510,16 @@ export default function PersonalplanungSoll({
                 <th>von</th>
                 <th>bis</th>
                 <th>Wochen</th>
+                <th>Soll</th>
+                <th>Ist</th>
               </tr>
             </thead>
             <tbody>
               {einsatzbereiche.map((b) => {
                 const e = entwurfVon(b.wert);
                 const gespeichert = zeitraumVon(b.wert);
+                const soll = bereichSoll(b.wert);
+                const ist = istBereich(b.wert);
                 const wochen = gespeichert
                   ? Math.round(
                       (new Date(gespeichert.bis).getTime() -
@@ -739,9 +568,52 @@ export default function PersonalplanungSoll({
                     <td className="text-neutral-500">
                       {wochen !== null ? `${wochen} Wo.` : "—"}
                     </td>
+                    <td>
+                      {canEdit ? (
+                        <input
+                          key={`${saisonJahr}-${b.wert}-${soll ?? ""}`}
+                          type="number"
+                          min={0}
+                          className="w-20"
+                          aria-label={`Soll ${b.wert}`}
+                          defaultValue={soll ?? ""}
+                          placeholder="–"
+                          onBlur={(ev) => bereichSollSpeichern(b.wert, ev.target.value)}
+                        />
+                      ) : (
+                        soll ?? "—"
+                      )}
+                    </td>
+                    <td
+                      className={`tabular-nums ${abweichung(ist, soll)}`}
+                      title={
+                        soll === null
+                          ? undefined
+                          : ist < soll
+                            ? `Es fehlen noch ${soll - ist}`
+                            : ist > soll
+                              ? `${ist - soll} mehr als Soll`
+                              : "Soll erreicht"
+                      }
+                    >
+                      {ist || "—"}
+                    </td>
                   </tr>
                 );
               })}
+              {istBereich(null) > 0 && (
+                <tr className="text-neutral-500">
+                  <td>ohne Einsatzbereich</td>
+                  <td colSpan={4}></td>
+                  <td className="tabular-nums">{istBereich(null)}</td>
+                </tr>
+              )}
+              <tr className="border-t-2 border-linie font-semibold">
+                <td>Summe</td>
+                <td colSpan={3}></td>
+                <td className="tabular-nums">{sollSumme ?? "—"}</td>
+                <td className="tabular-nums">{zugesagteAlle.length}</td>
+              </tr>
             </tbody>
           </table>
         </div>

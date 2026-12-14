@@ -20,8 +20,8 @@ const BEKANNT: Record<string, string> = {
   personal_kandidaten_platzhalter_check:
     "Platzhalter gehen nur im Status „geplant“; ohne Platzhalter sind Personalnummer, Name und Vorname Pflicht.",
   personal_kandidaten_status_check: "Unbekannter Planungsstatus.",
-  personal_soll_bereich_soll_anzahl_check: "Das Soll darf nicht negativ sein.",
-  personal_soll_bereich_pkey: "Für diese Herkunft und diesen Einsatzbereich gibt es schon ein Soll.",
+  einsatzbereich_soll_soll_anzahl_check: "Das Soll darf nicht negativ sein.",
+  einsatzbereich_soll_pkey: "Für diesen Einsatzbereich gibt es schon ein Soll.",
 };
 
 function constraintName(e: DbFehler): string | null {

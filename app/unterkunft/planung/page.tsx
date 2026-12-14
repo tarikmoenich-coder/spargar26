@@ -45,16 +45,13 @@ export default function UnterkunftPlanungPage() {
     []
   );
   const [abgleich, setAbgleich] = useState<UnterkunftHerkunftAbgleich[]>([]);
-  // Herkünfte mit Soll je Einsatzbereich (Personalplanung, Migration
-  // 2026-12-14): dort ist das Soll die Summe und hier nicht änderbar.
-  const [sollAusBereichen, setSollAusBereichen] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [fehler, setFehler] = useState<string | null>(null);
 
   const laden = useCallback(async () => {
     setLoading(true);
     const sb = getSupabaseClient();
-    const [h, g, w, u, p, k, a, sb2] = await Promise.all([
+    const [h, g, w, u, p, k, a] = await Promise.all([
       sb.from("herkuenfte").select("*").order("reihenfolge"),
       sb.from("unterkunft_gebaeude").select("*").eq("aktiv", true).order("name"),
       sb
@@ -74,11 +71,7 @@ export default function UnterkunftPlanungPage() {
         .from("unterkunft_herkunft_abgleich")
         .select("*")
         .eq("saison_jahr", saison),
-      sb.from("personal_soll_bereich").select("herkunft").eq("saison_jahr", saison),
     ]);
-    setSollAusBereichen(
-      new Set(((sb2.data as { herkunft: string }[] | null) ?? []).map((x) => x.herkunft))
-    );
     const ladeFehler = h.error ?? g.error ?? w.error ?? u.error ?? p.error ?? k.error ?? a.error;
     if (ladeFehler) setFehler(`Laden fehlgeschlagen: ${ladeFehler.message}`);
     setHerkuenfte((h.data as Herkunft[]) ?? []);
@@ -354,7 +347,7 @@ export default function UnterkunftPlanungPage() {
                 </span>
                 <label className="text-sm">
                   Soll
-                  {canEdit && !sollAusBereichen.has(h) ? (
+                  {canEdit ? (
                     <input
                       type="number"
                       min={0}
@@ -362,13 +355,6 @@ export default function UnterkunftPlanungPage() {
                       defaultValue={soll}
                       onBlur={(e) => sollSetzen(h, e.target.value)}
                     />
-                  ) : sollAusBereichen.has(h) ? (
-                    <span
-                      className="ml-2 font-medium"
-                      title="Summe der Einsatzbereiche – änderbar unter Personalplanung → Soll & Übersicht"
-                    >
-                      {soll} <span className="text-xs font-normal text-neutral-400">Σ Einsatzbereiche</span>
-                    </span>
                   ) : (
                     <span className="ml-2 font-medium">{soll}</span>
                   )}
