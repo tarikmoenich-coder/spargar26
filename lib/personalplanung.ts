@@ -4,7 +4,8 @@
 // Namensliste, der Soll-Übersicht und dem Zeitstrahl gemeinsam genutzt,
 // damit alle drei exakt gleich zählen.
 import { arbeitsendeAuto } from "@/lib/planungTermine";
-import type { PersonalKandidat } from "@/lib/types";
+import { normalisiereName } from "@/lib/personalAehnlich";
+import type { PersonalKandidat, PersonalSollBereich } from "@/lib/types";
 
 // Planungsjahr, das die Seite standardmäßig zeigt: ab September wird für die
 // Folgesaison geplant (gleiche Regel wie beim Nachtragen der Migration).
@@ -19,6 +20,99 @@ export function istZugesagt(k: PersonalKandidat): boolean {
     (k.status === "geplant" || k.status === "anreiseliste") && !k.reserve
   );
 }
+
+// Aktive Planung: hält die Personalnummer und kann doppelt sein - nicht
+// storniert und nicht abgelehnt (Migration 2026-12-14; gleiche Regel wie der
+// eindeutige Index personal_kandidaten_personal_nr_aktiv_key).
+export function istAktivePlanung(k: Pick<PersonalKandidat, "status">): boolean {
+  return k.status !== "storniert" && k.status !== "abgelehnt";
+}
+
+// Hinweis "voll" (Nutzer-Vorgabe 2026-12-14): kommen `anzahl` weitere
+// zugesagte Personen/Platzhalter für Herkunft (+ Einsatzbereich) dazu, wird das
+// Soll überschritten? Erst das Bereichs-Soll (falls für diesen Bereich > 0
+// gesetzt), sonst das Herkunft-Soll (falls > 0). Ohne Soll kein Hinweis.
+// Liefert die Rückfrage oder null.
+export function vollHinweis(args: {
+  kandidaten: PersonalKandidat[]; // Saison-Kandidaten
+  sollBereich: PersonalSollBereich[];
+  sollHerkunft: number;
+  saisonJahr: number;
+  herkunft: string | null;
+  einsatzbereich: string | null;
+  anzahl?: number;
+}): string | null {
+  const { kandidaten, sollBereich, sollHerkunft, saisonJahr, herkunft, einsatzbereich } = args;
+  const anzahl = args.anzahl ?? 1;
+  if (!herkunft) return null;
+  const zugesagt = kandidaten.filter(
+    (k) => k.saison_jahr === saisonJahr && k.herkunft === herkunft && istZugesagt(k)
+  );
+  const text = (was: string, ist: number, soll: number) =>
+    anzahl === 1
+      ? `${was} ist voll (Ist ${ist} von Soll ${soll}). Weiteren anlegen?`
+      : `${was}: mit ${anzahl} neuen wären es ${ist + anzahl} bei Soll ${soll}. Trotzdem anlegen?`;
+  if (einsatzbereich) {
+    const soll =
+      sollBereich.find(
+        (s) =>
+          s.saison_jahr === saisonJahr &&
+          s.herkunft === herkunft &&
+          s.einsatzbereich === einsatzbereich
+      )?.soll_anzahl ?? 0;
+    const ist = zugesagt.filter((k) => k.einsatzbereich === einsatzbereich).length;
+    if (soll > 0 && ist + anzahl > soll) {
+      return text(`Einsatzbereich ${einsatzbereich} für ${herkunft}`, ist, soll);
+    }
+  }
+  if (sollHerkunft > 0 && zugesagt.length + anzahl > sollHerkunft) {
+    return text(`Herkunft ${herkunft}`, zugesagt.length, sollHerkunft);
+  }
+  return null;
+}
+
+// Ist dieselbe Person in der Saison schon (aktiv) geplant? Gleiche
+// Verknüpfung zum Personalstamm oder gleicher Name + Vorname (+ gleiches
+// Geburtsdatum, sofern auf beiden Seiten bekannt).
+export function schonGeplant(
+  kandidaten: PersonalKandidat[],
+  person: {
+    saison_jahr: number;
+    verknuepfter_employee_id: string | null;
+    name: string;
+    vorname: string;
+    geburtsdatum: string | null;
+  },
+  ausserId: string | null = null
+): PersonalKandidat | null {
+  const n = normalisiereName(person.name);
+  const v = normalisiereName(person.vorname);
+  return (
+    kandidaten.find((k) => {
+      if (k.id === ausserId || k.platzhalter) return false;
+      if (k.saison_jahr !== person.saison_jahr || !istAktivePlanung(k)) return false;
+      if (
+        person.verknuepfter_employee_id &&
+        (k.verknuepfter_employee_id === person.verknuepfter_employee_id ||
+          k.aktivierter_employee_id === person.verknuepfter_employee_id)
+      ) {
+        return true;
+      }
+      if (!n || !v) return false;
+      if (normalisiereName(k.name ?? "") !== n || normalisiereName(k.vorname ?? "") !== v) {
+        return false;
+      }
+      return !person.geburtsdatum || !k.geburtsdatum || person.geburtsdatum === k.geburtsdatum;
+    }) ?? null
+  );
+}
+
+export const KANDIDAT_STATUS_TEXT: Record<PersonalKandidat["status"], string> = {
+  geplant: "geplant",
+  anreiseliste: "auf der Anreiseliste",
+  storniert: "storniert",
+  abgelehnt: "abgelehnt",
+};
 
 // "Mit Führerschein B" = B oder höher (BE/C/CE setzen B voraus).
 export function hatFuehrerscheinB(k: PersonalKandidat): boolean {

@@ -6,24 +6,30 @@
 // Herkunfts-Bettenplanung (es gibt bewusst nur EIN Soll). Daneben das Ist:
 // zugesagte Personen (Namen + Platzhalter, ohne Reserve), die
 // Führerschein-Quote (pro 5 Personen einer mit B) und Platzhalter zum
-// Planen, solange die Vermittler nur Zahlen schicken. Die Verteilung auf die
-// Einsatzbereiche ist reine Übersicht, ohne eigenes Soll.
+// Planen, solange die Vermittler nur Zahlen schicken.
+// Seit 2026-12-14 (Nutzer-Vorgabe) zusätzlich Soll je Herkunft ×
+// Einsatzbereich (personal_soll_bereich): Sobald für eine Herkunft
+// Bereichszahlen stehen, ist ihr Herkunft-Soll deren Summe (Trigger in der
+// Datenbank) und hier nicht mehr direkt änderbar.
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { formatDatumDE } from "@/lib/format";
-import { zusagenExportieren } from "@/lib/zusagenExport";
+import { dbFehlerText } from "@/lib/dbFehler";
+import { zusagenExportieren, zusagenFuerHerkunft } from "@/lib/zusagenExport";
 import {
   bereichFarbe,
   fuehrerscheinZiel,
   hatFuehrerscheinB,
   istZugesagt,
+  vollHinweis,
 } from "@/lib/personalplanung";
 import type {
   Einsatzbereich,
   EinsatzbereichZeitraum,
   Herkunft,
   PersonalKandidat,
+  PersonalSollBereich,
   UnterkunftHerkunftPlan,
 } from "@/lib/types";
 
@@ -31,15 +37,21 @@ interface Props {
   saisonJahr: number;
   herkuenfte: Herkunft[];
   einsatzbereiche: Einsatzbereich[];
-  // Alle nicht stornierten Kandidaten DIESES Saisonjahres.
+  // Alle aktiven (nicht stornierten, nicht abgelehnten) Kandidaten DIESES
+  // Saisonjahres.
   kandidaten: PersonalKandidat[];
+  // Zusätzlich die Abgelehnten - nur für das Excel an den Vermittler.
+  abgelehnte: PersonalKandidat[];
   sollPlan: UnterkunftHerkunftPlan[];
+  sollBereich: PersonalSollBereich[];
   zeitraeume: EinsatzbereichZeitraum[];
   canEdit: boolean;
   // Geschäftsbereich neuer Platzhalter (Stufe 2)
   bereich: string;
   onGeaendert: () => void;
 }
+
+const OHNE = "__ohne__";
 
 interface Zeile {
   herkunft: string;
@@ -58,12 +70,19 @@ export default function PersonalplanungSoll({
   herkuenfte,
   einsatzbereiche,
   kandidaten,
+  abgelehnte,
   sollPlan,
+  sollBereich,
   zeitraeume,
   canEdit,
   bereich,
   onGeaendert,
 }: Props) {
+  const exportListe = [...kandidaten, ...abgelehnte];
+  const exportAnzahl = (h: string) => {
+    const x = zusagenFuerHerkunft(exportListe, h, saisonJahr);
+    return x.benannt.length + x.reserve.length + x.abgelehnt.length;
+  };
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   // herkunft -> eingegebene Anzahl neuer Platzhalter (leer = Vorschlag)
@@ -72,6 +91,10 @@ export default function PersonalplanungSoll({
   const sollVon = (h: string) =>
     sollPlan.find((p) => p.saison_jahr === saisonJahr && p.herkunft === h)
       ?.soll_anzahl ?? 0;
+  const bereichZeilen = sollBereich.filter((s) => s.saison_jahr === saisonJahr);
+  const hatBereichSoll = (h: string) => bereichZeilen.some((s) => s.herkunft === h);
+  const bereichSollVon = (h: string, b: string) =>
+    bereichZeilen.find((s) => s.herkunft === h && s.einsatzbereich === b) ?? null;
 
   const zeilen: Zeile[] = herkuenfte.map((h) => {
     const liste = kandidaten.filter((k) => k.herkunft === h.wert);
@@ -127,24 +150,68 @@ export default function PersonalplanungSoll({
         { onConflict: "saison_jahr,herkunft" }
       );
     if (error) {
-      setFehler(error.message);
+      setFehler(dbFehlerText(error));
       return;
     }
     onGeaendert();
   }
 
-  async function platzhalterAnlegen(herkunft: string, anzahl: number) {
+  // Soll einer Zelle Herkunft × Einsatzbereich: Zahl (auch 0) speichern,
+  // leeres Feld entfernt die Zeile.
+  async function bereichSollSpeichern(herkunft: string, b: string, wert: string) {
+    const alt = bereichSollVon(herkunft, b);
+    const leer = wert.trim() === "";
+    const neu = Math.max(0, Math.round(Number(wert) || 0));
+    if (leer ? !alt : alt?.soll_anzahl === neu) return;
+    setFehler(null);
+    const supabase = getSupabaseClient();
+    const { error } = leer
+      ? await supabase
+          .from("personal_soll_bereich")
+          .delete()
+          .eq("saison_jahr", saisonJahr)
+          .eq("herkunft", herkunft)
+          .eq("einsatzbereich", b)
+      : await supabase
+          .from("personal_soll_bereich")
+          .upsert(
+            { saison_jahr: saisonJahr, herkunft, einsatzbereich: b, soll_anzahl: neu },
+            { onConflict: "saison_jahr,herkunft,einsatzbereich" }
+          );
+    if (error) {
+      setFehler(dbFehlerText(error));
+      return;
+    }
+    onGeaendert();
+  }
+
+  async function platzhalterAnlegen(
+    herkunft: string,
+    anzahl: number,
+    einsatzbereich: string | null = null
+  ) {
     if (anzahl <= 0) return;
     if (anzahl > 200) {
       setFehler("Bitte höchstens 200 Platzhalter auf einmal anlegen.");
       return;
     }
+    const voll = vollHinweis({
+      kandidaten,
+      sollBereich,
+      sollHerkunft: sollVon(herkunft),
+      saisonJahr,
+      herkunft,
+      einsatzbereich,
+      anzahl,
+    });
+    if (voll && !window.confirm(voll)) return;
     setLaeuft(true);
     setFehler(null);
     const zeilenNeu = Array.from({ length: anzahl }, () => ({
       platzhalter: true,
       bereich,
       herkunft,
+      einsatzbereich,
       saison_jahr: saisonJahr,
       status: "geplant",
     }));
@@ -153,7 +220,7 @@ export default function PersonalplanungSoll({
       .insert(zeilenNeu);
     setLaeuft(false);
     if (error) {
-      setFehler(error.message);
+      setFehler(dbFehlerText(error));
       return;
     }
     setAnzahlNeu((prev) => {
@@ -191,7 +258,7 @@ export default function PersonalplanungSoll({
         .delete()
         .eq("einsatzbereich", bereich)
         .eq("saison_jahr", saisonJahr);
-      if (error) setFehler(error.message);
+      if (error) setFehler(dbFehlerText(error));
       else onGeaendert();
       return;
     }
@@ -206,48 +273,57 @@ export default function PersonalplanungSoll({
         { einsatzbereich: bereich, saison_jahr: saisonJahr, von, bis },
         { onConflict: "einsatzbereich,saison_jahr" }
       );
-    if (error) setFehler(error.message);
+    if (error) setFehler(dbFehlerText(error));
     else onGeaendert();
   }
 
-  // Übersicht Herkunft × Einsatzbereich (nur zugesagte Personen).
-  const bereichSpalten = [
-    ...einsatzbereiche.map((b) => b.wert),
-    "__ohne__",
-  ];
+  // Soll & Ist je Herkunft × Einsatzbereich (Ist = zugesagte Personen inkl.
+  // Platzhalter, ohne Reserve).
   const zugesagteAlle = kandidaten.filter(istZugesagt);
-  const matrixZeilen = herkuenfte
-    .map((h) => h.wert)
-    .filter((h) => zugesagteAlle.some((k) => k.herkunft === h));
-  if (zugesagteAlle.some((k) => !k.herkunft)) matrixZeilen.push("__ohne__");
-  const zelle = (herkunft: string, bereich: string) =>
+  const istVon = (h: string, b: string | null) =>
     zugesagteAlle.filter(
       (k) =>
-        (herkunft === "__ohne__" ? !k.herkunft : k.herkunft === herkunft) &&
-        (bereich === "__ohne__"
-          ? !k.einsatzbereich
-          : k.einsatzbereich === bereich)
+        (h === OHNE ? !k.herkunft : k.herkunft === h) &&
+        (b === null ? !k.einsatzbereich : k.einsatzbereich === b)
     ).length;
-  const sichtbareBereiche = bereichSpalten.filter((b) =>
-    zugesagteAlle.some((k) =>
-      b === "__ohne__" ? !k.einsatzbereich : k.einsatzbereich === b
-    )
-  );
+  const matrixZeilen = herkuenfte
+    .map((h) => h.wert)
+    .filter(
+      (h) =>
+        canEdit ||
+        hatBereichSoll(h) ||
+        zugesagteAlle.some((k) => k.herkunft === h)
+    );
+  if (zugesagteAlle.some((k) => !k.herkunft)) matrixZeilen.push(OHNE);
+  const ohneBereichSichtbar = zugesagteAlle.some((k) => !k.einsatzbereich);
+  // Farbe nur bei Abweichung (ruhige Liste): fehlt noch -> bernstein,
+  // zu viele -> beere.
+  const abweichung = (ist: number, soll: number | null) =>
+    soll === null || ist === soll
+      ? ""
+      : ist < soll
+        ? "text-amber-700"
+        : "text-beere-600";
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h2 className="text-base font-semibold text-emerald-800">
-          Verteilung auf Einsatzbereiche
+          Soll &amp; Ist je Einsatzbereich – Saison {saisonJahr}
         </h2>
         <p className="text-sm text-neutral-500">
-          Nur zur Übersicht (zugesagte Personen inkl. Platzhalter). Den
-          Einsatzbereich setzt du in der Namensliste je Person oder für mehrere
-          markierte auf einmal.
+          Je Herkunft und Einsatzbereich: Ist (zugesagt inkl. Platzhalter, ohne
+          Reserve) / Soll. Sobald für eine Herkunft Zahlen je Einsatzbereich
+          stehen, ist ihr Soll die Summe daraus (gilt auch für die
+          Bettenplanung). Feld leeren = kein Soll für diesen Bereich. Den
+          Einsatzbereich einer Person setzt du in der Namensliste.
         </p>
+        {fehler && (
+          <p className="text-sm font-medium text-beere-600">⚠ {fehler}</p>
+        )}
         {matrixZeilen.length === 0 ? (
           <p className="text-sm text-neutral-500">
-            Noch keine zugesagten Personen für {saisonJahr}.
+            Noch keine Planung für {saisonJahr}.
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -255,57 +331,136 @@ export default function PersonalplanungSoll({
               <thead>
                 <tr>
                   <th>Herkunft</th>
-                  {sichtbareBereiche.map((b) => (
-                    <th key={b}>
+                  {einsatzbereiche.map((b) => (
+                    <th key={b.wert}>
                       <span className="flex items-center gap-1">
                         <span
                           className="inline-block h-3 w-3 rounded-sm"
-                          style={{
-                            background: bereichFarbe(
-                              einsatzbereiche,
-                              b === "__ohne__" ? null : b
-                            ),
-                          }}
+                          style={{ background: bereichFarbe(einsatzbereiche, b.wert) }}
                         />
-                        {b === "__ohne__" ? "ohne Einsatzbereich" : b}
+                        {b.wert}
                       </span>
                     </th>
                   ))}
+                  {ohneBereichSichtbar && (
+                    <th title="Zugesagte Personen ohne Einsatzbereich (kein Soll möglich)">
+                      ohne Bereich
+                    </th>
+                  )}
                   <th>Summe</th>
                 </tr>
               </thead>
               <tbody>
-                {matrixZeilen.map((h) => (
-                  <tr key={h}>
-                    <td className="font-medium">
-                      {h === "__ohne__" ? "ohne Herkunft" : h}
-                    </td>
-                    {sichtbareBereiche.map((b) => {
-                      const n = zelle(h, b);
-                      return (
+                {matrixZeilen.map((h) => {
+                  const istSumme = istVon(h, null) + einsatzbereiche.reduce((sm, b) => sm + istVon(h, b.wert), 0);
+                  const mitSoll = h !== OHNE && hatBereichSoll(h);
+                  const sollSumme = mitSoll
+                    ? bereichZeilen
+                        .filter((z) => z.herkunft === h)
+                        .reduce((sm, z) => sm + z.soll_anzahl, 0)
+                    : null;
+                  return (
+                    <tr key={h}>
+                      <td className="font-medium">
+                        {h === OHNE ? "ohne Herkunft" : h}
+                      </td>
+                      {einsatzbereiche.map((b) => {
+                        const ist = istVon(h, b.wert);
+                        const zeile = h === OHNE ? null : bereichSollVon(h, b.wert);
+                        const soll = zeile?.soll_anzahl ?? null;
+                        const fehlt = soll !== null ? soll - ist : 0;
+                        return (
+                          <td key={b.wert} className="whitespace-nowrap tabular-nums">
+                            <span
+                              className={abweichung(ist, soll)}
+                              title={
+                                soll === null
+                                  ? "Ist (kein Soll gesetzt)"
+                                  : fehlt > 0
+                                    ? `Es fehlen noch ${fehlt}`
+                                    : fehlt < 0
+                                      ? `${-fehlt} mehr als Soll`
+                                      : "Soll erreicht"
+                              }
+                            >
+                              {ist || (soll === null ? "—" : 0)}
+                            </span>
+                            {h !== OHNE && (canEdit || soll !== null) && (
+                              <span className="text-neutral-400"> / </span>
+                            )}
+                            {h !== OHNE &&
+                              (canEdit ? (
+                                <input
+                                  key={`${saisonJahr}-${h}-${b.wert}-${soll ?? ""}`}
+                                  type="number"
+                                  min={0}
+                                  className="w-14"
+                                  aria-label={`Soll ${b.wert} für ${h}`}
+                                  defaultValue={soll ?? ""}
+                                  placeholder="–"
+                                  onBlur={(e) => bereichSollSpeichern(h, b.wert, e.target.value)}
+                                />
+                              ) : (
+                                soll ?? ""
+                              ))}
+                            {canEdit && fehlt > 0 && (
+                              <button
+                                type="button"
+                                className="ml-1 text-xs text-emerald-700 underline"
+                                disabled={laeuft}
+                                title={`${fehlt} Platzhalter für ${b.wert} (${h}) anlegen`}
+                                onClick={() => platzhalterAnlegen(h, fehlt, b.wert)}
+                              >
+                                +{fehlt}
+                              </button>
+                            )}
+                          </td>
+                        );
+                      })}
+                      {ohneBereichSichtbar && (
                         <td
-                          key={b}
-                          className={
-                            b === "__ohne__" && n > 0 ? "text-amber-700" : ""
+                          className={`tabular-nums ${istVon(h, null) > 0 && mitSoll ? "text-amber-700" : ""}`}
+                          title={
+                            istVon(h, null) > 0 && mitSoll
+                              ? "Diese Personen zählen in keinem Bereichs-Soll - Einsatzbereich in der Namensliste setzen"
+                              : undefined
                           }
                         >
-                          {n || "—"}
+                          {istVon(h, null) || "—"}
                         </td>
-                      );
-                    })}
-                    <td className="font-medium">
-                      {sichtbareBereiche.reduce((s, b) => s + zelle(h, b), 0)}
-                    </td>
-                  </tr>
-                ))}
+                      )}
+                      <td className="whitespace-nowrap font-medium tabular-nums">
+                        <span className={abweichung(istSumme, sollSumme)}>{istSumme}</span>
+                        {sollSumme !== null && (
+                          <span className="text-neutral-500"> / {sollSumme}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
                 <tr className="border-t-2 border-linie font-semibold">
                   <td>Summe</td>
-                  {sichtbareBereiche.map((b) => (
-                    <td key={b}>
-                      {matrixZeilen.reduce((s, h) => s + zelle(h, b), 0)}
+                  {einsatzbereiche.map((b) => {
+                    const ist = matrixZeilen.reduce((sm, h) => sm + istVon(h, b.wert), 0);
+                    const zeilen = bereichZeilen.filter((z) => z.einsatzbereich === b.wert);
+                    const soll = zeilen.length
+                      ? zeilen.reduce((sm, z) => sm + z.soll_anzahl, 0)
+                      : null;
+                    return (
+                      <td key={b.wert} className="whitespace-nowrap tabular-nums">
+                        <span className={abweichung(ist, soll)}>{ist}</span>
+                        {soll !== null && (
+                          <span className="font-normal text-neutral-500"> / {soll}</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  {ohneBereichSichtbar && (
+                    <td className="tabular-nums">
+                      {matrixZeilen.reduce((sm, h) => sm + istVon(h, null), 0)}
                     </td>
-                  ))}
-                  <td>{zugesagteAlle.length}</td>
+                  )}
+                  <td className="tabular-nums">{zugesagteAlle.length}</td>
                 </tr>
               </tbody>
             </table>
@@ -319,7 +474,7 @@ export default function PersonalplanungSoll({
         </h2>
         <p className="text-sm text-neutral-500">
           Soll = wie viele Personen du von der Herkunft bzw. dem Vermittler
-          haben möchtest. Dieselbe Zahl gilt in der Herkunfts-Bettenplanung
+          haben möchtest (mit Σ: Summe der Einsatzbereiche oben). Dieselbe Zahl gilt in der Herkunfts-Bettenplanung
           der Unterkünfte. Zugesagt = Namen + Platzhalter, ohne Reserve.
           Führerschein-Ziel: pro 5 Personen eine mit Klasse B (aufgerundet,
           bezogen auf das Soll; BE/C/CE zählen mit).
@@ -359,7 +514,12 @@ export default function PersonalplanungSoll({
                   <tr key={z.herkunft} className={leer ? "text-neutral-400" : ""}>
                     <td className="font-medium">{z.herkunft}</td>
                     <td>
-                      {canEdit ? (
+                      {hatBereichSoll(z.herkunft) ? (
+                        <span title="Summe der Einsatzbereiche (oben) - dort ändern">
+                          {z.soll}
+                          <span className="ml-1 text-xs text-neutral-400">Σ</span>
+                        </span>
+                      ) : canEdit ? (
                         <input
                           key={`${saisonJahr}-${z.herkunft}-${z.soll}`}
                           type="number"
@@ -431,12 +591,12 @@ export default function PersonalplanungSoll({
                       {z.ohneDatum || "—"}
                     </td>
                     <td>
-                      {z.namen > 0 ? (
+                      {exportAnzahl(z.herkunft) > 0 ? (
                         <button
                           type="button"
                           className="btn-secondary inline-flex items-center gap-1 text-xs"
-                          onClick={() => zusagenExportieren(kandidaten, z.herkunft, saisonJahr)}
-                          title={`Excel mit ${z.namen} zugesagten Person(en) für ${z.herkunft}${z.platzhalter ? ` (+ ${z.platzhalter} Plätze ohne Namen im Kopf vermerkt)` : ""}`}
+                          onClick={() => zusagenExportieren(exportListe, z.herkunft, saisonJahr)}
+                          title={`Excel für ${z.herkunft}: ${z.namen} zugesagt, dazu Reserve und nicht Berücksichtigte (ohne Grund)${z.platzhalter ? ` – ${z.platzhalter} Plätze ohne Namen im Kopf vermerkt` : ""}`}
                         >
                           <Download className="h-3.5 w-3.5" /> Excel
                         </button>

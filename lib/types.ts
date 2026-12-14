@@ -1696,7 +1696,9 @@ export interface KautionsuebergabePerson {
 // 'anreiseliste' deckt sowohl "Offen" als auch "Vollständig" ab - das wird
 // NICHT gespeichert, sondern live aus PersonalKandidatChecklisteRow
 // berechnet (siehe dort), damit es nie veraltet/falsch stehen bleiben kann.
-export type KandidatStatus = 'geplant' | 'anreiseliste' | 'storniert';
+// 'abgelehnt' (Migration 2026-12-14): bleibt ausgegraut in der Planung,
+// zählt nirgends mit, gibt die Personalnummer frei.
+export type KandidatStatus = 'geplant' | 'anreiseliste' | 'storniert' | 'abgelehnt';
 
 export interface PersonalKandidat {
   id: string;
@@ -1733,6 +1735,9 @@ export interface PersonalKandidat {
   fuehrerschein_kategorien: string[] | null;
   status: KandidatStatus;
   storniert_grund: string | null;
+  // nur intern - geht nicht in das Excel für den Vermittler
+  abgelehnt_grund: string | null;
+  abgelehnt_am: string | null;
   notiz: string | null;
   aktivierter_employee_id: string | null;
   // Ab hier: Felder für die Anreiseliste (erst relevant bei status =
@@ -1915,6 +1920,19 @@ export interface UnterkunftKontrollIntervall {
 }
 
 // Herkunfts-Zimmerplanung (Migration 2026-09-18).
+// Soll je Herkunft × Einsatzbereich (Migration 2026-12-14). Gibt es für eine
+// Herkunft Bereichszeilen, ist unterkunft_herkunft_plan.soll_anzahl deren
+// Summe (Trigger).
+export interface PersonalSollBereich {
+  id: string;
+  saison_jahr: number;
+  herkunft: string;
+  einsatzbereich: string;
+  soll_anzahl: number;
+  updated_by: string | null;
+  updated_at: string;
+}
+
 export interface UnterkunftHerkunftPlan {
   saison_jahr: number;
   herkunft: string;

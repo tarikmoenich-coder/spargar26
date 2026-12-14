@@ -332,7 +332,8 @@ export default function DashboardPage() {
             .from("personal_kandidaten")
             .select("id, status, platzhalter, gedruckt")
             .eq("saison_jahr", planJahr)
-            .neq("status", "storniert")
+            // aktive Planung: ohne storniert und abgelehnt
+            .in("status", ["geplant", "anreiseliste"])
             .order("id")
             .range(von, bis)
             .then((r) => {
