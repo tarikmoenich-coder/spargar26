@@ -5,7 +5,7 @@
 // damit alle drei exakt gleich zählen.
 import { arbeitsendeAuto } from "@/lib/planungTermine";
 import { normalisiereName } from "@/lib/personalAehnlich";
-import type { PersonalKandidat, PersonalSollBereich } from "@/lib/types";
+import type { EinsatzbereichSoll, PersonalKandidat } from "@/lib/types";
 
 // Planungsjahr, das die Seite standardmäßig zeigt: ab September wird für die
 // Folgesaison geplant (gleiche Regel wie beim Nachtragen der Migration).
@@ -28,14 +28,15 @@ export function istAktivePlanung(k: Pick<PersonalKandidat, "status">): boolean {
   return k.status !== "storniert" && k.status !== "abgelehnt";
 }
 
-// Hinweis "voll" (Nutzer-Vorgabe 2026-12-14): kommen `anzahl` weitere
-// zugesagte Personen/Platzhalter für Herkunft (+ Einsatzbereich) dazu, wird das
-// Soll überschritten? Erst das Bereichs-Soll (falls für diesen Bereich > 0
-// gesetzt), sonst das Herkunft-Soll (falls > 0). Ohne Soll kein Hinweis.
+// Hinweis "voll" (Nutzer-Vorgabe 2026-12-14, vereinfacht 2026-12-14b):
+// kommen `anzahl` weitere zugesagte Personen/Platzhalter dazu, wird das Soll
+// überschritten? Geprüft werden das Soll des Einsatzbereichs (über alle
+// Herkünfte, falls > 0 gesetzt) UND das Herkunft-Soll (falls > 0); sind
+// beide voll, nennt die Rückfrage beide. Ohne Soll kein Hinweis.
 // Liefert die Rückfrage oder null.
 export function vollHinweis(args: {
   kandidaten: PersonalKandidat[]; // Saison-Kandidaten
-  sollBereich: PersonalSollBereich[];
+  sollBereich: EinsatzbereichSoll[];
   sollHerkunft: number;
   saisonJahr: number;
   herkunft: string | null;
@@ -44,31 +45,25 @@ export function vollHinweis(args: {
 }): string | null {
   const { kandidaten, sollBereich, sollHerkunft, saisonJahr, herkunft, einsatzbereich } = args;
   const anzahl = args.anzahl ?? 1;
-  if (!herkunft) return null;
-  const zugesagt = kandidaten.filter(
-    (k) => k.saison_jahr === saisonJahr && k.herkunft === herkunft && istZugesagt(k)
-  );
-  const text = (was: string, ist: number, soll: number) =>
-    anzahl === 1
-      ? `${was} ist voll (Ist ${ist} von Soll ${soll}). Weiteren anlegen?`
-      : `${was}: mit ${anzahl} neuen wären es ${ist + anzahl} bei Soll ${soll}. Trotzdem anlegen?`;
+  const zugesagt = kandidaten.filter((k) => k.saison_jahr === saisonJahr && istZugesagt(k));
+  const volle: { was: string; ist: number; soll: number }[] = [];
   if (einsatzbereich) {
     const soll =
-      sollBereich.find(
-        (s) =>
-          s.saison_jahr === saisonJahr &&
-          s.herkunft === herkunft &&
-          s.einsatzbereich === einsatzbereich
-      )?.soll_anzahl ?? 0;
+      sollBereich.find((s) => s.saison_jahr === saisonJahr && s.einsatzbereich === einsatzbereich)
+        ?.soll_anzahl ?? 0;
     const ist = zugesagt.filter((k) => k.einsatzbereich === einsatzbereich).length;
-    if (soll > 0 && ist + anzahl > soll) {
-      return text(`Einsatzbereich ${einsatzbereich} für ${herkunft}`, ist, soll);
-    }
+    if (soll > 0 && ist + anzahl > soll) volle.push({ was: `Einsatzbereich ${einsatzbereich}`, ist, soll });
   }
-  if (sollHerkunft > 0 && zugesagt.length + anzahl > sollHerkunft) {
-    return text(`Herkunft ${herkunft}`, zugesagt.length, sollHerkunft);
+  if (herkunft && sollHerkunft > 0) {
+    const ist = zugesagt.filter((k) => k.herkunft === herkunft).length;
+    if (ist + anzahl > sollHerkunft) volle.push({ was: `Herkunft ${herkunft}`, ist, soll: sollHerkunft });
   }
-  return null;
+  if (volle.length === 0) return null;
+  const teil = (v: { was: string; ist: number; soll: number }) =>
+    anzahl === 1
+      ? `${v.was} ist voll (Ist ${v.ist} von Soll ${v.soll})`
+      : `${v.was}: mit ${anzahl} neuen wären es ${v.ist + anzahl} bei Soll ${v.soll}`;
+  return `${volle.map(teil).join(".\n")}.\n${anzahl === 1 ? "Weiteren anlegen?" : "Trotzdem anlegen?"}`;
 }
 
 // Ist dieselbe Person in der Saison schon (aktiv) geplant? Gleiche

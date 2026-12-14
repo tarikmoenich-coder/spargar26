@@ -1920,13 +1920,11 @@ export interface UnterkunftKontrollIntervall {
 }
 
 // Herkunfts-Zimmerplanung (Migration 2026-09-18).
-// Soll je Herkunft × Einsatzbereich (Migration 2026-12-14). Gibt es für eine
-// Herkunft Bereichszeilen, ist unterkunft_herkunft_plan.soll_anzahl deren
-// Summe (Trigger).
-export interface PersonalSollBereich {
+// Soll je Einsatzbereich und Saison über alle Herkünfte (Migration
+// 2026-12-14b, ersetzt das Soll je Herkunft × Einsatzbereich).
+export interface EinsatzbereichSoll {
   id: string;
   saison_jahr: number;
-  herkunft: string;
   einsatzbereich: string;
   soll_anzahl: number;
   updated_by: string | null;
