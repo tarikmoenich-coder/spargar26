@@ -119,7 +119,12 @@ export default function PersonalplanungPage() {
   // Für die Vorbelegung des Stundenlohns mit dem Mindestlohn (siehe
   // Einstellungen-Seite).
   const [saetze, setSaetze] = useState<VerpflegungsSatz[]>([]);
-  // Einklappbare Herkunfts-Gruppen (Schlüssel = Herkunft bzw. "__ohne__").
+  // Herkunft als Reiter (Nutzer-Vorgabe 2026-12-14): gewählter Gruppen-
+  // Schlüssel bzw. "__alle__" für die bisherige Ansicht untereinander. Leer =
+  // erste Herkunft. Die Markierung (ausgewaehlt) gilt über alle Reiter.
+  const [herkunftReiter, setHerkunftReiter] = useState<string>("");
+  // Einklappbare Herkunfts-Gruppen (Schlüssel = Herkunft bzw. "__ohne__") -
+  // nur im Reiter "Alle".
   const [eingeklappt, setEingeklappt] = useState<Set<string>>(new Set());
   // Termine für alle setzen: Gruppen-Schlüssel oder "__alle__".
   const [terminePanel, setTerminePanel] = useState<string | null>(null);
@@ -1320,6 +1325,15 @@ export default function PersonalplanungPage() {
     }));
   }, [geplante, abgelehnte, zeigeAbgelehnte, herkuenfte, einsatzbereiche, bereichFilter]);
 
+  // Aktiver Herkunfts-Reiter; fällt auf die erste Herkunft zurück, wenn der
+  // gewählte (z. B. durch einen Bereichsfilter) gerade leer ist.
+  const aktiverReiter =
+    herkunftReiter === "__alle__" || gruppen.some((g) => g.key === herkunftReiter)
+      ? herkunftReiter
+      : gruppen[0]?.key ?? "__alle__";
+  const alleReiter = aktiverReiter === "__alle__";
+  const sichtbareGruppen = alleReiter ? gruppen : gruppen.filter((g) => g.key === aktiverReiter);
+
   function schwarzeListeVon(empId: string | null) {
     if (!empId) return null;
     const e = employees.find((x) => x.id === empId);
@@ -1786,6 +1800,14 @@ export default function PersonalplanungPage() {
         <div className="sticky top-[calc(3.5rem+var(--subtabs-h,2.5rem))] z-30 flex flex-wrap items-center gap-x-4 gap-y-2 rounded border border-emerald-300 bg-emerald-50 px-3 py-2">
           <span className="text-sm font-medium text-emerald-800">
             {ausgewaehlt.length} markiert
+            {!alleReiter &&
+              (() => {
+                const hier = new Set(sichtbareGruppen.flatMap((g) => g.liste.map((k) => k.id)));
+                const woanders = ausgewaehlt.filter((id) => !hier.has(id)).length;
+                return woanders > 0 ? (
+                  <span className="ml-1 font-normal text-emerald-700">(davon {woanders} in anderen Herkünften)</span>
+                ) : null;
+              })()}
           </span>
           <span className="flex items-center gap-1">
             <input
@@ -1933,6 +1955,7 @@ export default function PersonalplanungPage() {
         <>
           <div className="flex flex-wrap items-center gap-2">
             {(() => {
+              if (!alleReiter) return null;
               const alleZu = gruppen.length > 0 && gruppen.every((gr) => eingeklappt.has(gr.key));
               return (
                 <button
@@ -2037,6 +2060,46 @@ export default function PersonalplanungPage() {
               </button>
             )}
           </div>
+          {/* Herkünfte als Reiter (statt untereinander ausklappbar). "Alle"
+              zeigt die bisherige Ansicht. Markierte Personen bleiben beim
+              Wechsel markiert - die Zahl im Reiter zeigt, wo. */}
+          <div className="-mx-1 overflow-x-auto px-1" role="tablist" aria-label="Herkunft">
+            <div className="flex min-w-max gap-1 border-b border-linie">
+              {[...gruppen, { key: "__alle__", anzeige: "Alle", liste: gruppen.flatMap((g) => g.liste) }].map((g) => {
+                const aktiv = aktiverReiter === g.key;
+                const nMarkiert = g.liste.filter((k) => ausgewaehlt.includes(k.id)).length;
+                const zahl =
+                  g.key === "__alle__" || g.key === "__ohne__"
+                    ? `${g.liste.length}`
+                    : (() => {
+                        const zu = saisonKandidaten.filter((k) => k.herkunft === g.key && istZugesagt(k)).length;
+                        const soll = sollVon(g.key);
+                        return soll > 0 ? `${zu}/${soll}` : `${zu}`;
+                      })();
+                return (
+                  <button
+                    key={g.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={aktiv}
+                    className={`-mb-px flex items-center gap-1.5 whitespace-nowrap rounded-t-md border px-3 py-1.5 text-sm ${aktiv ? "border-linie border-b-white bg-white font-semibold text-emerald-800" : "border-transparent text-neutral-600 hover:bg-emerald-50 hover:text-neutral-900"}`}
+                    onClick={() => setHerkunftReiter(g.key)}
+                  >
+                    {g.anzeige}
+                    <span className={`tabular-nums text-xs ${aktiv ? "text-neutral-500" : "text-neutral-400"}`}>{zahl}</span>
+                    {nMarkiert > 0 && (
+                      <span
+                        className="rounded-full bg-emerald-700 px-1.5 text-[10px] font-semibold text-white"
+                        title={`${nMarkiert} markiert`}
+                      >
+                        {nMarkiert}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="flex flex-col gap-2">
           <div className={`${GRUPPEN_RASTER} hidden px-2 text-xs font-medium uppercase tracking-wide text-neutral-500 md:grid`}>
             <span />
@@ -2048,8 +2111,8 @@ export default function PersonalplanungPage() {
             <span title="Führerschein B: vorhanden / Ziel (pro 5 Personen eine)">Führerschein</span>
             <span />
           </div>
-          {gruppen.map((g) => {
-            const zu = eingeklappt.has(g.key);
+          {sichtbareGruppen.map((g) => {
+            const zu = alleReiter && eingeklappt.has(g.key);
             const anreisen = [
               ...new Set(
                 g.liste
@@ -2102,15 +2165,19 @@ export default function PersonalplanungPage() {
                   />
                 )}
               </span>
-              <button
-                type="button"
-                className="flex min-w-0 items-center gap-1.5 text-left"
-                aria-expanded={!zu}
-                onClick={() => toggleGruppe(g.key)}
-              >
-                <ChevronRight className={`h-4 w-4 shrink-0 text-emerald-700 transition-transform ${zu ? "" : "rotate-90"}`} />
+              {alleReiter ? (
+                <button
+                  type="button"
+                  className="flex min-w-0 items-center gap-1.5 text-left"
+                  aria-expanded={!zu}
+                  onClick={() => toggleGruppe(g.key)}
+                >
+                  <ChevronRight className={`h-4 w-4 shrink-0 text-emerald-700 transition-transform ${zu ? "" : "rotate-90"}`} />
+                  <h2 className="truncate text-base font-semibold text-emerald-800">{g.anzeige}</h2>
+                </button>
+              ) : (
                 <h2 className="truncate text-base font-semibold text-emerald-800">{g.anzeige}</h2>
-              </button>
+              )}
               <span
                 className="tabular-nums text-neutral-700"
                 title={anreisen.length ? `Geplante Anreise: ${anreisen.map(formatDatumDE).join(", ")}` : "Geplante Anreise noch nicht gesetzt"}
