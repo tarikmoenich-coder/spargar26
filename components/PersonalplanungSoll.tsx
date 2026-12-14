@@ -41,6 +41,9 @@ interface Props {
   kandidaten: PersonalKandidat[];
   // Zusätzlich die Abgelehnten - nur für das Excel an den Vermittler.
   abgelehnte: PersonalKandidat[];
+  // "Neu" (noch nie hier) - gleiche Regel wie das Etikett in der Namensliste,
+  // für den Zusatz "(neu)" im Vermittler-Export.
+  istNeu: (k: PersonalKandidat) => boolean;
   sollPlan: UnterkunftHerkunftPlan[];
   sollBereich: EinsatzbereichSoll[];
   zeitraeume: EinsatzbereichZeitraum[];
@@ -68,6 +71,7 @@ export default function PersonalplanungSoll({
   einsatzbereiche,
   kandidaten,
   abgelehnte,
+  istNeu,
   sollPlan,
   sollBereich,
   zeitraeume,
@@ -416,7 +420,7 @@ export default function PersonalplanungSoll({
                         <button
                           type="button"
                           className="btn-secondary inline-flex items-center gap-1 text-xs"
-                          onClick={() => zusagenExportieren(exportListe, z.herkunft, saisonJahr, einsatzbereiche.map((b) => b.wert))}
+                          onClick={() => zusagenExportieren(exportListe, z.herkunft, saisonJahr, einsatzbereiche.map((b) => b.wert), istNeu)}
                           title={`Excel für ${z.herkunft}: ${z.namen} zugesagt, dazu Reserve und nicht Berücksichtigte (ohne Grund)${z.platzhalter ? ` – ${z.platzhalter} Plätze ohne Namen im Kopf vermerkt` : ""}`}
                         >
                           <Download className="h-3.5 w-3.5" /> Excel
