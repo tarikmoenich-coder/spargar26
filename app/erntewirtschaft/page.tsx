@@ -24,9 +24,10 @@ import { Kennzahl } from "@/components/Uebersicht";
 import PageHeader from "@/components/PageHeader";
 import ErntewirtschaftTabs from "@/components/ErntewirtschaftTabs";
 import ErnteMaschinenKarte, { type MaschineLive } from "@/components/ErnteMaschinenKarte";
+import ErnteAngemeldet, { type OffeneSchicht } from "@/components/ErnteAngemeldet";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
-import { MENUE_RECHTE, darfMenue } from "@/lib/rollen";
+import { MENUE_RECHTE, darf, darfMenue } from "@/lib/rollen";
 import { formatMenge } from "@/lib/format";
 import type { ErnteErtragTag, ErnteKetteLuecke, FeldGeojson } from "@/lib/types";
 
@@ -73,7 +74,11 @@ interface Kacheln {
 }
 
 function FlottenUeberblick() {
+  const { profile } = useProfile();
   const [maschinen, setMaschinen] = useState<MaschineLive[]>([]);
+  const [schichten, setSchichten] = useState<OffeneSchicht[] | null>(null);
+  const [schichtFehler, setSchichtFehler] = useState<string | null>(null);
+  const [inaktivMin, setInaktivMin] = useState(60);
   const [felder, setFelder] = useState<FeldGeojson[]>([]);
   const [kacheln, setKacheln] = useState<Kacheln | null>(null);
   const [loading, setLoading] = useState(true);
@@ -86,6 +91,19 @@ function FlottenUeberblick() {
     setFehler(error?.message ?? null);
     setMaschinen((data as MaschineLive[]) ?? []);
     setLoading(false);
+  }, []);
+
+  // Offene Schichten (migration_2026-12-19_ernte_schicht_inaktiv.sql)
+  const ladeSchichten = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    const [{ data, error }, { data: konfig }] = await Promise.all([
+      supabase.from("ernte_schicht_offen").select("*"),
+      supabase.from("ernte_konfig").select("wert").eq("schluessel", "schicht_inaktiv_min").maybeSingle(),
+    ]);
+    setSchichtFehler(error?.message ?? null);
+    setSchichten((data as OffeneSchicht[]) ?? []);
+    const min = Number(konfig?.wert);
+    if (Number.isFinite(min) && min > 0) setInaktivMin(min);
   }, []);
 
   // Tages-Kacheln, siehe Kommentar am Dateikopf - lokale (nicht UTC)
@@ -162,13 +180,16 @@ function FlottenUeberblick() {
   useEffect(() => {
     laden();
     ladeKacheln();
+    ladeSchichten();
     const intervall = setInterval(laden, AKTUALISIERUNG_MS);
     const kachelIntervall = setInterval(ladeKacheln, AKTUALISIERUNG_MS);
+    const schichtIntervall = setInterval(ladeSchichten, AKTUALISIERUNG_MS);
     return () => {
       clearInterval(intervall);
       clearInterval(kachelIntervall);
+      clearInterval(schichtIntervall);
     };
-  }, [laden, ladeKacheln]);
+  }, [laden, ladeKacheln, ladeSchichten]);
 
   // Feld-Geometrien aus /anbau/felder (Nutzer-Vorgabe 2026-10-28) - nur zur
   // Orientierung auf der Karte, ändern sich kaum, darum einmalig geladen statt
@@ -239,6 +260,34 @@ function FlottenUeberblick() {
       ) : (
         <ErnteMaschinenKarte maschinen={maschinen} felder={felder} />
       )}
+      <section className="card flex flex-col gap-3 p-4">
+        <div>
+          <h2 className="text-base font-semibold">Angemeldet</h2>
+          <p className="text-xs text-neutral-500">
+            Eine Schicht endet automatisch nach {inaktivMin} min ohne Scan und ohne Bewegung der
+            Spinne – mit dem Zeitpunkt der letzten Aktivität. Fährt die Spinne am selben Tag wieder
+            los, geht die Schicht weiter.
+          </p>
+        </div>
+        {schichtFehler ? (
+          <p className="text-sm text-beere-700">
+            Konnte nicht laden: {schichtFehler}. Ist die Migration
+            migration_2026-12-19_ernte_schicht_inaktiv.sql schon eingespielt?
+          </p>
+        ) : schichten === null ? (
+          <p className="text-sm text-neutral-500">Lädt…</p>
+        ) : (
+          <ErnteAngemeldet
+            schichten={schichten}
+            inaktivMin={inaktivMin}
+            darfBeenden={darf(profile, "ernte.ernte:S")}
+            onGeaendert={() => {
+              ladeSchichten();
+              laden();
+            }}
+          />
+        )}
+      </section>
     </div>
   );
 }
