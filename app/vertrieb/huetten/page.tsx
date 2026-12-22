@@ -11,14 +11,16 @@
 // Logistik-Mitarbeiter: eigene Rolle mit Recht vertrieb.huetten.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Camera, Check, ChevronLeft, ChevronRight, Moon, Navigation, Plus, Sun, Tent, Truck, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Check, MessageCircle, Phone, ChevronLeft, ChevronRight, Moon, Navigation, Plus, Sun, Tent, Truck, X } from "lucide-react";
 import { uebersetzung, type TKey } from "@/lib/i18n";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useProfile } from "@/lib/useProfile";
 import { darf } from "@/lib/rollen";
 import PageHeader from "@/components/PageHeader";
 import VertriebTabs from "@/components/VertriebTabs";
-import type { VtHalbtag, VtHuetteArt, VtHuetteEinsatz, VtStand, VtStandSaison } from "@/lib/types";
+import type { VtHalbtag, VtHuetteArt, VtHuetteEinsatz, VtKanal, VtStand, VtStandSaison } from "@/lib/types";
+import { KANAELE, labelVon, telLink, whatsappLink } from "@/lib/standmieten";
+import { bescheidAmpel, bescheidFrist, isoWochentag } from "@/lib/standmietenListe";
 import { HALBTAGE, planungsSaison, WOCHENTAGE } from "@/lib/vertrieb";
 import { datumKurz, kalenderwoche, montagVon } from "@/lib/tagesplan";
 import { datumPlusTageIso } from "@/lib/datum";
@@ -91,6 +93,10 @@ export default function VertriebHuettenPage() {
   const [standSaison, setStandSaison] = useState<VtStandSaison[]>([]);
   const [einsaetze, setEinsaetze] = useState<VtHuetteEinsatz[]>([]);
   const [namen, setNamen] = useState<Map<string, string>>(new Map());
+  // Paket 4 Standmieten: Name + Telefon des Vermieters (nur Stände mit „Bescheid an Vermieter“)
+  const [vermieterKontakt, setVermieterKontakt] = useState<Map<number, { name: string | null; telefon: string | null }>>(new Map());
+  // gewählter Kanal je Einsatz, bevor „Vermieter informiert“ abgehakt wird
+  const [kanalWahl, setKanalWahl] = useState<Map<number, VtKanal>>(new Map());
   const [loading, setLoading] = useState(true);
   const [fehler, setFehler] = useState<string | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
@@ -119,11 +125,17 @@ export default function VertriebHuettenPage() {
 
   const load = useCallback(async () => {
     const sb = getSupabaseClient();
-    const [s, ss, e] = await Promise.all([
+    const [s, ss, e, vk] = await Promise.all([
       sb.from("vt_stand").select("*").order("nummer"),
       sb.from("vt_stand_saison").select("*").eq("saison_jahr", saison),
       sb.from("vt_huette_einsatz").select("*").eq("saison_jahr", saison).order("datum").order("reihenfolge").order("id"),
+      sb.rpc("vt_aufbau_vermieter_kontakte"),
     ]);
+    setVermieterKontakt(
+      new Map(
+        ((vk.error ? [] : vk.data) as { stand_id: number; name: string | null; telefon: string | null }[] | null ?? []).map((x) => [x.stand_id, { name: x.name, telefon: x.telefon }]),
+      ),
+    );
     const err = s.error ?? e.error;
     setFehler(err ? err.message : null);
     setStaende((s.data as VtStand[]) ?? []);
@@ -212,6 +224,8 @@ export default function VertriebHuettenPage() {
     const ss = saisonVon.get(e.stand_id);
     if (e.art === "aufbau" && ss?.eroeffnung && e.datum > ss.eroeffnung) return `Eröffnung schon am ${datumKurz(ss.eroeffnung)}`;
     if (e.art === "abbau" && ss?.schluss && e.datum < ss.schluss) return `Stand offen bis ${datumKurz(ss.schluss)}`;
+    const wt = isoWochentag(e.datum);
+    if (e.art === "aufbau" && standById.get(e.stand_id)?.aufbau_gesperrt?.includes(wt)) return `${WOCHENTAGE[wt - 1].lang}: hier kein Aufbau`;
     return null;
   }
 
@@ -404,6 +418,10 @@ export default function VertriebHuettenPage() {
     load();
   }
 
+  function kanalVon(e: VtHuetteEinsatz): VtKanal {
+    return kanalWahl.get(e.id) ?? standById.get(e.stand_id)?.aufbau_kanal ?? "telefon";
+  }
+
   function vermieter(e: VtHuetteEinsatz, an: boolean) {
     aendern(
       e,
@@ -411,8 +429,104 @@ export default function VertriebHuettenPage() {
         ? {
             vermieter_informiert_am: new Date().toISOString(),
             vermieter_informiert_von: profile?.id ?? null,
+            vermieter_informiert_kanal: kanalVon(e),
           }
-        : { vermieter_informiert_am: null, vermieter_informiert_von: null },
+        : { vermieter_informiert_am: null, vermieter_informiert_von: null, vermieter_informiert_kanal: null },
+    );
+  }
+
+  function vorbereitungUmschalten(e: VtHuetteEinsatz, punkt: string) {
+    const alt = e.vorbereitung_erledigt ?? [];
+    aendern(e, { vorbereitung_erledigt: alt.includes(punkt) ? alt.filter((x) => x !== punkt) : [...alt, punkt] });
+  }
+
+  // Wem Bescheid geben: Kontakt vor Ort oder Vermieter (Name + Telefon)
+  function bescheidKontakt(s: VtStand | undefined): { name: string | null; telefon: string | null } | null {
+    if (!s?.aufbau_an) return null;
+    if (s.aufbau_an === "vor_ort")
+      return { name: [s.vor_ort_name, s.vor_ort_funktion ? `(${s.vor_ort_funktion})` : null].filter(Boolean).join(" ") || "Kontakt vor Ort", telefon: s.vor_ort_telefon ?? null };
+    return vermieterKontakt.get(s.id) ?? { name: "Vermieter", telefon: null };
+  }
+
+  function telefonLinks(nummer: string | null, kanal: VtKanal | null | undefined) {
+    if (!nummer) return null;
+    const wa = kanal === "whatsapp" ? whatsappLink(nummer) : null;
+    return (
+      <>
+        <a href={telLink(nummer)} className="inline-flex items-center gap-0.5 text-emerald-700 hover:underline">
+          <Phone className="h-3 w-3" />
+          {nummer}
+        </a>
+        {wa && (
+          <a href={wa} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-emerald-700 hover:underline">
+            <MessageCircle className="h-3 w-3" />
+            WhatsApp
+          </a>
+        )}
+      </>
+    );
+  }
+
+  // „Bescheid bis Di 17.03. – per Telefon an Hr. Becker, 0171 …“ (nur Aufbau, nur Vertrieb)
+  function bescheidZeile(e: VtHuetteEinsatz) {
+    if (e.art !== "aufbau" || e.erledigt_am) return null;
+    const s = standById.get(e.stand_id);
+    if (!s || (s.aufbau_vorlauf_tage == null && !s.aufbau_an && !s.aufbau_kanal)) return null;
+    const frist = bescheidFrist(e.datum, s.aufbau_vorlauf_tage);
+    const ampel = frist && !e.vermieter_informiert_am ? bescheidAmpel(frist, heuteIso()) : null;
+    const k = bescheidKontakt(s);
+    return (
+      <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs ${ampel === "vorbei" ? "text-beere-600" : ampel === "bald" ? "text-amber-700" : "text-neutral-600"}`}>
+        <span className="font-medium">
+          {frist ? `Bescheid bis ${WOCHENTAGE[isoWochentag(frist) - 1].kurz} ${datumKurz(frist)}` : "Bescheid geben"}
+          {ampel === "vorbei" && " – Frist vorbei!"}
+        </span>
+        {s.aufbau_kanal && <span>per {labelVon(KANAELE, s.aufbau_kanal)}</span>}
+        {k && <span>an {k.name}</span>}
+        {k && telefonLinks(k.telefon, s.aufbau_kanal)}
+      </div>
+    );
+  }
+
+  // Vorbereitung als Checkliste + Lage (Vertrieb und Logistik)
+  function aufbauHinweise(e: VtHuetteEinsatz, gross = false) {
+    if (e.art !== "aufbau") return null;
+    const s = standById.get(e.stand_id);
+    const punkte = s?.aufbau_vorbereitung ?? [];
+    const erledigtListe = e.vorbereitung_erledigt ?? [];
+    if (!punkte.length && !s?.lage && !(gross && (s?.vor_ort_name || s?.vor_ort_telefon))) return null;
+    return (
+      <div className={`flex flex-col gap-1 ${gross ? "text-base" : "text-xs"}`}>
+        {s?.lage && (
+          <div className="whitespace-pre-line text-neutral-700">
+            <span className="font-semibold">{t("huetten.lage")}:</span> {s.lage}
+          </div>
+        )}
+        {gross && (s?.vor_ort_name || s?.vor_ort_telefon) && (
+          <div className="flex flex-wrap items-center gap-2 text-neutral-700">
+            <span className="font-semibold">{t("huetten.kontakt")}:</span>
+            {s?.vor_ort_name && <span>{s.vor_ort_name}</span>}
+            {s?.vor_ort_telefon && telefonLinks(s.vor_ort_telefon, null)}
+          </div>
+        )}
+        {punkte.length > 0 && (
+          <div>
+            <div className="font-semibold text-neutral-700">{t("huetten.vorher")}:</div>
+            {punkte.map((p) => (
+              <label key={p} className={`flex items-start gap-2 ${gross ? "py-1" : ""}`}>
+                <input
+                  type="checkbox"
+                  className={gross ? "mt-1 h-5 w-5" : "mt-0.5"}
+                  disabled={!darfPflegen || !!e.erledigt_am}
+                  checked={erledigtListe.includes(p)}
+                  onChange={() => vorbereitungUmschalten(e, p)}
+                />
+                <span className={erledigtListe.includes(p) ? "text-neutral-400 line-through" : ""}>{p}</span>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -428,21 +542,51 @@ export default function VertriebHuettenPage() {
     };
     return { aktiv, aufbau: z("aufbau"), abbau: z("abbau") };
   }, [staende, einsaetze]);
-  const nichtInformiert = useMemo(() => einsaetze.filter((e) => !e.vermieter_informiert_am && !e.erledigt_am).sort((a, b) => a.datum.localeCompare(b.datum)), [einsaetze]);
+  // Paket 4: nach Bescheid-Frist (Aufbaudatum minus Vorlauf) sortiert, sonst nach Datum
+  const fristVon = useCallback(
+    (e: VtHuetteEinsatz) => (e.art === "aufbau" ? bescheidFrist(e.datum, standById.get(e.stand_id)?.aufbau_vorlauf_tage) : null),
+    [standById],
+  );
+  const nichtInformiert = useMemo(
+    () =>
+      einsaetze
+        .filter((e) => !e.vermieter_informiert_am && !e.erledigt_am)
+        .sort((a, b) => (fristVon(a) ?? a.datum).localeCompare(fristVon(b) ?? b.datum)),
+    [einsaetze, fristVon],
+  );
 
   // --- Darstellung -------------------------------------------------------------------
   function vermieterFeld(e: VtHuetteEinsatz) {
     return (
-      <label className="flex items-center gap-1.5 text-xs text-neutral-700">
-        <input type="checkbox" disabled={!darfVermieter} checked={!!e.vermieter_informiert_am} onChange={(ev) => vermieter(e, ev.target.checked)} />
-        Vermieter informiert
-        {e.vermieter_informiert_am && (
+      <span className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-700">
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" disabled={!darfVermieter} checked={!!e.vermieter_informiert_am} onChange={(ev) => vermieter(e, ev.target.checked)} />
+          Vermieter informiert
+        </label>
+        {e.vermieter_informiert_am ? (
           <span className="text-neutral-500">
             ({zeitpunktKurz(e.vermieter_informiert_am)}
+            {e.vermieter_informiert_kanal ? ` per ${labelVon(KANAELE, e.vermieter_informiert_kanal)}` : ""}
             {e.vermieter_informiert_von ? `, ${namen.get(e.vermieter_informiert_von) ?? "?"}` : ""})
           </span>
+        ) : (
+          darfVermieter && (
+            <select
+              className="py-0 text-xs"
+              value={kanalVon(e)}
+              onChange={(ev) => setKanalWahl((alt) => new Map(alt).set(e.id, ev.target.value as VtKanal))}
+              aria-label="Wie informiert"
+              title="Wie wurde Bescheid gegeben? Wird beim Abhaken gespeichert."
+            >
+              {KANAELE.map((k) => (
+                <option key={k.wert} value={k.wert}>
+                  per {k.label}
+                </option>
+              ))}
+            </select>
+          )
         )}
-      </label>
+      </span>
     );
   }
 
@@ -462,6 +606,8 @@ export default function VertriebHuettenPage() {
             {s?.adresse && <div className="text-xs text-neutral-500">{s.adresse}</div>}
             {s && (s.lat == null || s.lng == null) && <div className="text-xs text-amber-700">ohne Position auf der Karte - fehlt in der Route</div>}
             {warn && !e.erledigt_am && <div className="text-xs font-medium text-amber-700">⚠ {warn}</div>}
+            {siehtVermieter && bescheidZeile(e)}
+            {aufbauHinweise(e)}
           </div>
           {foto && (
             <button onClick={() => setGrossFoto(foto)} className="shrink-0" title="Foto groß">
@@ -663,6 +809,8 @@ export default function VertriebHuettenPage() {
       const ss = saisonVon.get(e.stand_id);
       if (e.art === "aufbau" && ss?.eroeffnung && e.datum > ss.eroeffnung) return t("huetten.eroeffnung", { datum: datumKurz(ss.eroeffnung) });
       if (e.art === "abbau" && ss?.schluss && e.datum < ss.schluss) return t("huetten.offenbis", { datum: datumKurz(ss.schluss) });
+      const wt = isoWochentag(e.datum);
+      if (e.art === "aufbau" && standById.get(e.stand_id)?.aufbau_gesperrt?.includes(wt)) return t("huetten.gesperrt", { tag: t(WT_KEY[wt - 1]) });
       return null;
     };
     const rundKnopf = "flex h-11 w-11 items-center justify-center rounded-xl border-2 border-linie bg-white text-neutral-700 active:bg-emerald-50 disabled:opacity-25";
@@ -783,6 +931,7 @@ export default function VertriebHuettenPage() {
                 {ns.adresse && <div className="text-base text-neutral-600">{ns.adresse}</div>}
                 {warnung(naechster) && <div className="mt-1 text-sm font-semibold text-amber-700">⚠ {warnung(naechster)}</div>}
               </div>
+              {aufbauHinweise(naechster, true)}
               {ns.lat != null && ns.lng != null ? (
                 <a
                   href={`https://www.google.com/maps/dir/?api=1&destination=${ns.lat},${ns.lng}&travelmode=driving`}
@@ -1217,7 +1366,10 @@ export default function VertriebHuettenPage() {
                     {WOCHENTAGE[(new Date(`${e.datum}T12:00:00Z`).getUTCDay() + 6) % 7].kurz} {datumKurz(e.datum)} {e.halbtag === "NM" ? "NM" : "VM"}
                   </span>
                   <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${ART_STIL[e.art]}`}>{ART_LABEL[e.art]}</span>
-                  <span className="min-w-[9rem] flex-1">{s ? `${s.nummer} ${s.name}` : `#${e.stand_id}`}</span>
+                  <span className="min-w-[9rem] flex-1">
+                    {s ? `${s.nummer} ${s.name}` : `#${e.stand_id}`}
+                    {bescheidZeile(e)}
+                  </span>
                   {vermieterFeld(e)}
                 </li>
               );

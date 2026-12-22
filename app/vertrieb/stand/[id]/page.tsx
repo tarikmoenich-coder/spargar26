@@ -31,6 +31,8 @@ export default function StandSeite() {
 
   const [stand, setStand] = useState<VtStand | null>(null);
   const [vermieter, setVermieter] = useState<VtVermieter | null>(null);
+  // ohne Mietrecht: nur Name + Telefon (vt_aufbau_vermieter_kontakte, Paket 4)
+  const [kontakt, setKontakt] = useState<{ name: string; telefon: string | null } | null>(null);
   const [laedt, setLaedt] = useState(true);
   const [fehler, setFehler] = useState<string | null>(null);
   const [reiter, setReiter] = useState<Reiter>("aufbau");
@@ -51,6 +53,11 @@ export default function StandSeite() {
       const v = await sb.from("vt_vermieter").select("*").eq("id", st.vermieter_id).maybeSingle();
       setVermieter((v.data as VtVermieter | null) ?? null);
     } else setVermieter(null);
+    if (st?.aufbau_an === "vermieter" && !darfMieten) {
+      const k = await sb.rpc("vt_aufbau_vermieter_kontakte");
+      const z = ((k.error ? [] : k.data) as { stand_id: number; name: string | null; telefon: string | null }[] | null ?? []).find((x) => x.stand_id === st.id);
+      setKontakt(z ? { name: z.name ?? "Vermieter", telefon: z.telefon } : null);
+    } else setKontakt(null);
     setLaedt(false);
   }, [standId, darfMieten]);
 
@@ -106,7 +113,7 @@ export default function StandSeite() {
               key={`a${stand.id}`}
               stand={stand}
               darfPflegen={darfAufbauPflegen}
-              vermieterKontakt={vermieter ? { name: vermieterName(vermieter), telefon: vermieter.mobil || vermieter.telefon } : null}
+              vermieterKontakt={vermieter ? { name: vermieterName(vermieter), telefon: vermieter.mobil || vermieter.telefon } : kontakt}
               onGespeichert={load}
             />
           ) : (

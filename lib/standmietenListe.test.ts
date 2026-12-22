@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ampelVon, mietSummen, mietZeilen, offeneFaelligkeiten } from "./standmietenListe";
+import { ampelVon, bescheidAmpel, bescheidFrist, isoWochentag, mietSummen, mietZeilen, offeneFaelligkeiten } from "./standmietenListe";
 import type { VtStandMiete, VtStandMieteRate } from "./types";
 
 const heute = "2026-05-10";
@@ -48,4 +48,14 @@ test("Zeilen und Summen", () => {
   const s = mietSummen(z);
   assert.deepEqual(s, { gesamt: 2800, bezahlt: 500, offen: 2300, ohneFaelligkeiten: 1, nichtSummierbar: 1, inWare: 1 });
   assert.deepEqual(offeneFaelligkeiten(z, heute).map((o) => o.rate.id), [2, 3]);
+});
+
+test("Bescheid-Frist", () => {
+  assert.equal(bescheidFrist("2026-03-20", 3), "2026-03-17");
+  assert.equal(bescheidFrist("2026-03-20", null), null);
+  assert.equal(bescheidAmpel("2026-05-09", heute), "vorbei");
+  assert.equal(bescheidAmpel("2026-05-12", heute), "bald");
+  assert.equal(bescheidAmpel("2026-05-13", heute), "spaeter");
+  assert.equal(isoWochentag("2026-12-21"), 1);
+  assert.equal(isoWochentag("2026-12-27"), 7);
 });

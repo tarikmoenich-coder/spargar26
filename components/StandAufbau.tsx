@@ -58,7 +58,7 @@ export default function StandAufbau({
 }: {
   stand: VtStand;
   darfPflegen: boolean;
-  // Nur mit Mietrecht bekannt (Name + Telefon des Vermieters)
+  // Name + Telefon des Vermieters (mit Mietrecht direkt, sonst über vt_aufbau_vermieter_kontakte)
   vermieterKontakt: { name: string; telefon: string | null } | null;
   onGespeichert: () => void;
 }) {

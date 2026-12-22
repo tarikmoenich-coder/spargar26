@@ -119,3 +119,20 @@ export function offeneFaelligkeiten(zeilen: MietZeile[], heute: string) {
     .flatMap((z) => z.raten.filter((r) => !r.bezahlt_am).map((r) => ({ zeile: z, rate: r, ampel: ampelVon(r.faellig_am, heute) })))
     .sort((a, b) => a.rate.faellig_am.localeCompare(b.rate.faellig_am));
 }
+
+// Paket 4: Bescheid vor dem Hüttenaufbau. Frist = Aufbautag minus Vorlauf.
+export function bescheidFrist(aufbauDatum: string, vorlaufTage: number | null | undefined): string | null {
+  return vorlaufTage == null ? null : addTage(aufbauDatum, -vorlaufTage);
+}
+
+// vorbei = Frist überschritten, bald = in den nächsten 2 Tagen, spaeter
+export function bescheidAmpel(frist: string, heute: string): "vorbei" | "bald" | "spaeter" {
+  if (frist < heute) return "vorbei";
+  if (frist <= addTage(heute, 2)) return "bald";
+  return "spaeter";
+}
+
+// ISO-Wochentag 1 = Mo … 7 = So
+export function isoWochentag(datum: string): number {
+  return ((new Date(`${datum}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+}

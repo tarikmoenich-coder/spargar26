@@ -2894,6 +2894,8 @@ export interface VtHuetteEinsatz {
   vermieter_informiert_von: string | null;
   // Migration 2026-12-22
   vermieter_informiert_kanal?: VtKanal | null;
+  // Migration 2026-12-22b: abgehakte Punkte aus vt_stand.aufbau_vorbereitung
+  vorbereitung_erledigt?: string[];
 }
 
 // Vertrieb Paket 7 (migration_2026-12-03d): Standkontrollen
