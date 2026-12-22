@@ -19,6 +19,8 @@ const tabs = [
   { href: "/vertrieb/google", label: "Google" },
   { href: "/vertrieb/huetten", label: "Hütten", recht: "vertrieb.huetten:L" },
   { href: "/vertrieb/kontrollen", label: "Kontrollen", recht: "vertrieb.kontrolle:L" },
+  // Standmieten: nur mit eigenem Recht, auch für die Vertriebsplanung nicht
+  { href: "/vertrieb/vermieter", label: "Vermieter", recht: "vertrieb.mieten:L", nurMitRecht: true },
 ];
 
 export default function VertriebTabs() {
@@ -26,7 +28,11 @@ export default function VertriebTabs() {
   const { profile } = useProfile();
   // Ohne Vertriebsplanung (Logistik, Kontrolleure): nur die eigenen Reiter
   const planung = !profile || darf(profile, "vertrieb.planung:L");
-  const sichtbar = tabs.filter((t) => planung || ("recht" in t && !!t.recht && darf(profile, t.recht)));
+  const sichtbar = tabs.filter((t) => {
+    const eigenes = "recht" in t && !!t.recht && darf(profile, t.recht);
+    if ("nurMitRecht" in t && t.nurMitRecht) return !!profile && eigenes;
+    return planung || eigenes;
+  });
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

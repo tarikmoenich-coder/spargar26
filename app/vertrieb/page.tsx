@@ -47,6 +47,8 @@ interface StandForm {
   ausladen_min: string;
   aktiv: boolean;
   notiz: string;
+  // Standmieten (Migration 2026-12-22): Region, z. B. Gebiet eines Vertrieblers
+  region: string;
   zeiten: ZeitRaster;
   // Eröffnung/Schluss in der Planungs-Saison (leer = ganze Saison)
   eroeffnung: string;
@@ -81,6 +83,7 @@ function leereForm(naechsteNummer: number): StandForm {
     ausladen_min: "15",
     aktiv: true,
     notiz: "",
+    region: "",
     zeiten: leeresRaster(),
     eroeffnung: "",
     schluss: "",
@@ -107,6 +110,7 @@ function ausStand(s: VtStand, zeiten: VtStandZeit[], ss: VtStandSaison | undefin
     ausladen_min: String(s.ausladen_min ?? 15),
     aktiv: s.aktiv,
     notiz: s.notiz ?? "",
+    region: s.region ?? "",
     zeiten: raster,
     eroeffnung: ss?.eroeffnung ?? "",
     schluss: ss?.schluss ?? "",
@@ -162,6 +166,7 @@ export default function VertriebStaendePage() {
   const [fehler, setFehler] = useState<string | null>(null);
   const [suche, setSuche] = useState("");
   const [nurAktive, setNurAktive] = useState(true);
+  const [region, setRegion] = useState("");
 
   // Bearbeiten: null = zu, "neu" = Neuanlage, sonst id
   const [bearbeite, setBearbeite] = useState<number | "neu" | null>(null);
@@ -287,12 +292,17 @@ export default function VertriebStaendePage() {
     return staende.filter(
       (s) =>
         (!nurAktive || s.aktiv) &&
+        (!region || (region === "-" ? !s.region : s.region === region)) &&
         (!q ||
           String(s.nummer) === q ||
           sucheNormal(s.name).includes(q) ||
           sucheNormal(s.adresse ?? "").includes(q))
     );
-  }, [staende, suche, nurAktive]);
+  }, [staende, suche, nurAktive, region]);
+  const regionen = useMemo(
+    () => Array.from(new Set(staende.map((s) => s.region).filter((r): r is string => !!r))).sort((a, b) => a.localeCompare(b, "de")),
+    [staende]
+  );
 
   function googleZelle(s: VtStand) {
     const g = googleJeStand.get(s.id);
@@ -428,6 +438,7 @@ export default function VertriebStaendePage() {
         : {}),
       aktiv: form.aktiv,
       notiz: form.notiz.trim() || null,
+      region: form.region.trim() || null,
       ausladen_min: Math.min(120, Math.max(0, Math.round(Number(form.ausladen_min) || 0))),
     };
     const res =
@@ -570,7 +581,16 @@ export default function VertriebStaendePage() {
         </label>
           </>
         )}
-        <label className="col-span-2 flex flex-col gap-1 text-sm sm:col-span-3">
+        <label className="flex flex-col gap-1 text-sm" title="Region bzw. Gebiet, z. B. Name des zuständigen Vertrieblers - zum Filtern der Ständeliste">
+          Region
+          <input list="vt-regionen" maxLength={60} value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} />
+          <datalist id="vt-regionen">
+            {regionen.map((r) => (
+              <option key={r} value={r} />
+            ))}
+          </datalist>
+        </label>
+        <label className="col-span-2 flex flex-col gap-1 text-sm">
           Notiz
           <input value={form.notiz} onChange={(e) => setForm({ ...form, notiz: e.target.value })} />
         </label>
@@ -693,6 +713,17 @@ export default function VertriebStaendePage() {
           <input type="checkbox" checked={nurAktive} onChange={(e) => setNurAktive(e.target.checked)} />
           nur aktive
         </label>
+        {regionen.length > 0 && (
+          <select value={region} onChange={(e) => setRegion(e.target.value)} title="Nach Region filtern">
+            <option value="">alle Regionen</option>
+            {regionen.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+            <option value="-">ohne Region</option>
+          </select>
+        )}
         <span className="text-neutral-500">
           {sichtbar.length} von {staende.length} Ständen
         </span>
@@ -783,7 +814,10 @@ export default function VertriebStaendePage() {
                             ) : null;
                           })()}
                           <div>
-                            <div>{s.name}</div>
+                            <Link href={`/vertrieb/stand/${s.id}`} className="hover:underline" title="Aufbau-Hinweise, Vermieter und Miete">
+                              {s.name}
+                            </Link>
+                            {s.region && <span className="ml-1.5 text-xs text-neutral-400">{s.region}</span>}
                             {s.adresse && <div className="text-xs text-neutral-500">{s.adresse}</div>}
                           </div>
                         </div>

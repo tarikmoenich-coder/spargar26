@@ -2673,6 +2673,72 @@ export interface VtStand {
   bild_quelle?: "google" | "upload" | null;
   bild_google_name?: string | null;
   bild_am?: string | null;
+  // Standmieten (Migration 2026-12-22): Region, Vermieter, Kontakt vor Ort, Aufbau
+  region?: string | null;
+  vermieter_id?: number | null;
+  vor_ort_name?: string | null;
+  vor_ort_funktion?: string | null;
+  vor_ort_telefon?: string | null;
+  aufbau_vorlauf_tage?: number | null;
+  aufbau_kanal?: VtKanal | null;
+  aufbau_an?: "vermieter" | "vor_ort" | null;
+  aufbau_gesperrt?: number[];
+  aufbau_vorbereitung?: string[];
+  lage?: string | null;
+  aufbau_hinweis?: string | null;
+}
+
+export type VtKanal = "telefon" | "email" | "whatsapp" | "persoenlich";
+
+// Standmieten (Migration 2026-12-22), nur mit Recht vertrieb.mieten lesbar
+export interface VtVermieter {
+  id: number;
+  firma: string | null;
+  ansprechpartner: string | null;
+  telefon: string | null;
+  mobil: string | null;
+  email: string | null;
+  anschrift: string | null;
+  kontoinhaber: string | null;
+  iban: string | null;
+  bic: string | null;
+  notiz: string | null;
+  aktiv: boolean;
+}
+
+export type VtMieteEinheit = "saison" | "monat" | "woche" | "verkaufstag";
+export type VtZahlungsart = "ueberweisung" | "rechnung" | "lastschrift" | "bar" | "vorauszahlung" | "ware";
+export type VtVertragStatus = "offen" | "angefragt" | "zugesagt" | "bestaetigt" | "abgesagt";
+
+export interface VtStandMiete {
+  id: number;
+  stand_id: number;
+  saison_jahr: number;
+  betrag: number | null;
+  einheit: VtMieteEinheit | null;
+  zusatzkosten: string | null;
+  kaution: number | null;
+  zahlungsart: VtZahlungsart | null;
+  bar_rhythmus: "einmalig" | "woechentlich" | "monatlich" | null;
+  verwendungszweck: string | null;
+  gegenleistung_ware: string | null;
+  vertrag_status: VtVertragStatus;
+  vertrag_am: string | null;
+  vertrag_kanal: VtKanal | "post" | null;
+  vertrag_von: string | null;
+  dauervertrag: boolean;
+  rechnung_erhalten_am: string | null;
+  notiz: string | null;
+}
+
+export interface VtStandMieteRate {
+  id: number;
+  miete_id: number;
+  faellig_am: string;
+  betrag: number | null;
+  bezahlt_am: string | null;
+  bezahlt_von: string | null;
+  notiz: string | null;
 }
 
 // Zeile vorhanden = an diesem Halbtag geöffnet. wochentag ISO 1=Mo..7=So.
@@ -2826,6 +2892,8 @@ export interface VtHuetteEinsatz {
   notiz: string | null;
   vermieter_informiert_am: string | null;
   vermieter_informiert_von: string | null;
+  // Migration 2026-12-22
+  vermieter_informiert_kanal?: VtKanal | null;
 }
 
 // Vertrieb Paket 7 (migration_2026-12-03d): Standkontrollen
