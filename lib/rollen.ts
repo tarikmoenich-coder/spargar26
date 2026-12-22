@@ -247,7 +247,7 @@ export function vertriebStartseite(profile: ProfilLike): { href: string; text: s
   if (darf(profile, "vertrieb.planung:L")) return null;
   if (darf(profile, "vertrieb.kontrolle:L")) return { href: "/vertrieb/kontrollen", text: "Zu den Standkontrollen" };
   if (darf(profile, "vertrieb.huetten:L")) return { href: "/vertrieb/huetten", text: "Zu den Hütten" };
-  if (darf(profile, "vertrieb.mieten:L")) return { href: "/vertrieb/vermieter", text: "Zu den Vermietern" };
+  if (darf(profile, "vertrieb.mieten:L")) return { href: "/vertrieb/mieten", text: "Zu den Standmieten" };
   return null;
 }
 

@@ -20,6 +20,7 @@ const tabs = [
   { href: "/vertrieb/huetten", label: "Hütten", recht: "vertrieb.huetten:L" },
   { href: "/vertrieb/kontrollen", label: "Kontrollen", recht: "vertrieb.kontrolle:L" },
   // Standmieten: nur mit eigenem Recht, auch für die Vertriebsplanung nicht
+  { href: "/vertrieb/mieten", label: "Mieten", recht: "vertrieb.mieten:L", nurMitRecht: true },
   { href: "/vertrieb/vermieter", label: "Vermieter", recht: "vertrieb.mieten:L", nurMitRecht: true },
 ];
 
