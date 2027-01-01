@@ -48,6 +48,34 @@ fi
 : "${ZEITBEZUG_DATEI:=/etc/ernte-scan-agent/zeitbezug}"
 : "${UNBEKANNTE_ZEIT_DATEI:=/etc/ernte-scan-agent/ohne_uhrzeit.jsonl}"
 
+# Seit 2027-01-01: Reste einer frueheren Instanz beseitigen. Praxisfund: Beim
+# "restart" wartete das Hauptprogramm im Lesen vom Scanner und reagierte
+# nicht auf das Stopp-Signal; procd beendete es hart, die alte Sende- und
+# LED-Schleife liefen weiter. Zwei Sende-Schleifen an derselben
+# Warteschlange verloren Scans. Die PID-Datei liegt in /var/run (RAM, nach
+# einem Neustart des Routers leer); vor dem Beenden wird geprueft, dass die
+# PID wirklich noch zu diesem Skript gehoert (PIDs werden wiederverwendet).
+: "${PIDS_DATEI:=/var/run/ernte-scan-agent.pids}"
+if [ -f "$PIDS_DATEI" ]; then
+  for alt_pid in $(cat "$PIDS_DATEI" 2>/dev/null); do
+    if [ "$alt_pid" != "$$" ] && grep -q "agent.sh" "/proc/$alt_pid/cmdline" 2>/dev/null; then
+      echo "Beende Rest einer frueheren Instanz: PID $alt_pid" >&2
+      kill "$alt_pid" 2>/dev/null || true
+    fi
+  done
+  sleep 1
+  rm -f "$PIDS_DATEI"
+fi
+# Wurde eine Sende-Schleife mitten im Abarbeiten beendet, liegen die Scans
+# noch in ihrer Abhol-Datei -> zurueck in die Warteschlange.
+for rest in "${QUEUE_DATEI}".senden.*; do
+  [ -f "$rest" ] || continue
+  echo "Hole unverschickte Scans aus $rest zurueck" >&2
+  cat "$rest" >> "$QUEUE_DATEI"
+  rm -f "$rest"
+done
+rm -f "${QUEUE_DATEI}".kopf.* "${QUEUE_DATEI}".antwort.* "${QUEUE_DATEI}".status.*
+
 # BOX_ID leer -> IMEI des Routers selbst auslesen (seit 2027-01-01, damit
 # beim Rollout nichts von Hand eingetragen werden muss). Das Modem ist kurz
 # nach dem Booten evtl. noch nicht bereit -> bis zu 5 min warten.
@@ -645,18 +673,41 @@ sende_schleife() {
   done
 }
 
-sende_schleife &
-SENDE_PID=$!
-led_schleife &
-LED_PID=$!
-# Beim Beenden: Kindprozesse stoppen und den Piepser sicher ausschalten
+SENDE_PID=""; LED_PID=""; LESE_PID=""
+# Beim Beenden: ALLE Teilprozesse stoppen und den Piepser sicher ausschalten
 # (sonst piept er weiter, falls led_schleife mitten in einem Ton beendet
 # wurde). Rot an = "Agent laeuft nicht".
 aufraeumen() {
-  kill "$SENDE_PID" "$LED_PID" 2>/dev/null || true
+  for p in $SENDE_PID $LED_PID $LESE_PID; do
+    kill "$p" 2>/dev/null || true
+  done
   led_farbe 1 0 0
+  rm -f "$PIDS_DATEI"
 }
 trap 'aufraeumen; exit 0' INT TERM
 trap 'aufraeumen' EXIT
 
-lese_schleife
+sende_schleife &
+SENDE_PID=$!
+led_schleife &
+LED_PID=$!
+# Seit 2027-01-01 laeuft auch das Lesen im Hintergrund: das Hauptprogramm
+# wartet nur noch mit "wait" - das laesst sich vom Stopp-Signal
+# unterbrechen, das Aufraeumen laeuft also zuverlaessig.
+lese_schleife &
+LESE_PID=$!
+mkdir -p "$(dirname "$PIDS_DATEI")"
+echo "$$ $SENDE_PID $LED_PID $LESE_PID" > "$PIDS_DATEI"
+
+# Aufpasser: stirbt ein Teilprozess, beendet sich das ganze Skript und procd
+# startet es sauber neu (statt z.B. ohne Sende-Schleife weiterzulaufen).
+while true; do
+  for p in $SENDE_PID $LED_PID $LESE_PID; do
+    if ! kill -0 "$p" 2>/dev/null; then
+      echo "Teilprozess $p ist beendet - Agent startet neu" >&2
+      exit 1
+    fi
+  done
+  sleep 5 &
+  wait $! || true
+done
