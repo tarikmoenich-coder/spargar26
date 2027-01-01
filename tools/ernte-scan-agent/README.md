@@ -248,7 +248,11 @@ gegenprüfen.
    `agent.conf` = einmal vorbereitete Kopie von `agent.conf.example` MIT
    eingetragenem `INGEST_TOKEN` - liegt nur lokal auf dem Laptop, nie im
    Repo (öffentlich!). `BOX_ID` bleibt leer (IMEI wird automatisch gelesen),
-   `LED_MODUS=echt` ist Standard.
+   `LED_MODUS=echt` ist Standard. LED-Polarität: Standard = Serien-
+   Leiterplatte (Rot 0, Grün 1, Piepser 1 = an). Nur die Pilotbox mit der
+   Prototyp-Leiterplatte braucht `LED_AN_ROT=1`, `LED_AN_GRUEN=0`,
+   `LED_AN_BLAU=0`. Vorher **APN** (ggf. mit Benutzer/Passwort) unter
+   Network → Mobile einrichten.
 4. Auf dem Gerät:
    ```
    chmod +x /etc/ernte-scan-agent/agent.sh /etc/init.d/ernte-scan-agent

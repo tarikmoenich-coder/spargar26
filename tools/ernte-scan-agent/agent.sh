@@ -77,12 +77,13 @@ fi
 # Seit 2026-12-07 haengt am blauen Kanal der PIEPSER (Leiterplatte), die
 # blaue Farbe wird nicht mehr als Licht benutzt.
 : "${LED_PIN_BLAU:=dio2}"
-# Welcher Pin-Wert bedeutet "an"? Die Leiterplatte (2026-12) invertiert
-# Gruen und Blau/Piepser per Transistor, Rot nicht - sonst leuchteten beim
-# Booten alle LEDs und der Piepser haette bis zum Skriptstart dauergepiept.
-: "${LED_AN_ROT:=1}"
-: "${LED_AN_GRUEN:=0}"
-: "${LED_AN_BLAU:=0}"
+# Welcher Pin-Wert bedeutet "an"? Seit 2027-01-01 Standard = SERIEN-
+# Leiterplatte: Rot 0 = an, Gruen 1 = an, Piepser 1 = an (am Geraet per
+# ubus bestaetigt). Die Prototyp-Leiterplatte der Pilotbox (SPINNE-020) ist
+# genau umgekehrt (1/0/0) - dort in der agent.conf ueberschreiben.
+: "${LED_AN_ROT:=0}"
+: "${LED_AN_GRUEN:=1}"
+: "${LED_AN_BLAU:=1}"
 : "${LED_BLINK_AN_MS:=150}"
 : "${LED_BLINK_AUS_MS:=150}"
 : "${LED_BLINK_ANZAHL:=2}"
@@ -117,6 +118,14 @@ jetzt_iso() {
 
 jetzt_s() {
   date +%s
+}
+
+# Laufzeit seit Start in LZ - ohne neuen Prozess (eingebautes read), fuer die
+# Zeitsteuerung der Schleifen. Monoton: springt nicht, wenn die Uhr gestellt
+# wird (ein Sprung der Uhr zurueck haette sonst den Versand lange blockiert).
+lz_lesen() {
+  read -r LZ _ < /proc/uptime
+  LZ="${LZ%%.*}"
 }
 
 laufzeit_s() {
@@ -305,7 +314,9 @@ led_schleife() {
       zuletzt_angezeigt=""
     fi
 
-    zustand="$(cat "$LED_ZUSTAND_DATEI" 2>/dev/null || echo ROT)"
+    # eingebautes read statt $(cat) - kein neuer Prozess 10x pro Sekunde
+    zustand=ROT
+    read -r zustand < "$LED_ZUSTAND_DATEI" 2>/dev/null || true
     case "$zustand" in
       GELB_BLINKT)
         if [ "$blink_phase_an" = "1" ]; then
@@ -323,14 +334,14 @@ led_schleife() {
           if [ "$zustand" = "GELB" ]; then led_gelb; else led_gruen; fi
           zuletzt_angezeigt="$zustand"
         fi
-        usleep 100000
+        usleep 200000
         ;;
       *)
         if [ "$zuletzt_angezeigt" != "ROT" ]; then
           led_rot
           zuletzt_angezeigt="ROT"
         fi
-        usleep 100000
+        usleep 200000
         ;;
     esac
   done
@@ -462,7 +473,8 @@ sende_schleife() {
   }
 
   while true; do
-    jetzt="$(jetzt_s)"
+    lz_lesen
+    jetzt="$LZ"
 
     # Status-Abfrage alle STATUS_INTERVALL_S, unabhaengig von der
     # Warteschlange (sonst wechselt die LED bei leerer Warteschlange nie von
@@ -575,7 +587,8 @@ sende_schleife() {
             jemals_verbunden=1
             zeitbezug_merken "$kopf_datei"
             # Server gerade erreicht -> Status-Abfrage kann warten.
-            naechste_pruefung=$(( $(jetzt_s) + STATUS_INTERVALL_S ))
+            lz_lesen
+            naechste_pruefung=$(( LZ + STATUS_INTERVALL_S ))
             case "$antwort" in
               *'"ergebnis":"fehler"'*)
                 echo "Versendet, aber abgelehnt ($grund): $nutzlast" >&2
@@ -623,7 +636,8 @@ sende_schleife() {
       done < "$abholung"
       rm -f "$abholung" "$antwort_datei" "$kopf_datei"
       if [ "$fehlgeschlagen" = "1" ]; then
-        naechster_versuch=$(( $(jetzt_s) + RETRY_INTERVALL_S ))
+        lz_lesen
+        naechster_versuch=$(( LZ + RETRY_INTERVALL_S ))
       fi
     fi
 
