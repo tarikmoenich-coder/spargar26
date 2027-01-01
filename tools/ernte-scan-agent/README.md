@@ -248,7 +248,11 @@ gegenprüfen.
    `agent.conf` = einmal vorbereitete Kopie von `agent.conf.example` MIT
    eingetragenem `INGEST_TOKEN` - liegt nur lokal auf dem Laptop, nie im
    Repo (öffentlich!). `BOX_ID` bleibt leer (IMEI wird automatisch gelesen),
-   `LED_MODUS=echt` ist Standard.
+   `LED_MODUS=echt` ist Standard. LED-Polarität: Standard = Serien-
+   Leiterplatte (Rot 0, Grün 1, Piepser 1 = an). Nur die Pilotbox mit der
+   Prototyp-Leiterplatte braucht `LED_AN_ROT=1`, `LED_AN_GRUEN=0`,
+   `LED_AN_BLAU=0`. Vorher **APN** (ggf. mit Benutzer/Passwort) unter
+   Network → Mobile einrichten.
 4. Auf dem Gerät:
    ```
    chmod +x /etc/ernte-scan-agent/agent.sh /etc/init.d/ernte-scan-agent
@@ -259,12 +263,14 @@ gegenprüfen.
 5. Testen: Karte → langer Piep + grün; Kiste → 2× grün + Piep; im Log
    `Scan: …` und `Versendet: …`. Die Maschine muss in spargar26 unter
    Erntewirtschaft → Stammdaten mit dieser IMEI angelegt sein.
-6. **Uhrzeit:** Der TRB246 hat keine gepufferte Uhr. Scans vor dem Stellen
-   der Uhr merkt sich das Skript mit der Laufzeit seit dem Start und setzt
-   die echte Zeit nach, sobald die Uhr stimmt (nach einem Neustart
-   dazwischen landen sie in `ohne_uhrzeit.jsonl`). Zusätzlich in RutOS die
-   Zeit-Synchronisierung über GPS einschalten (Menüpunkt je nach Firmware;
-   auf dem Gerät nicht verifiziert).
+6. **Uhrzeit:** Der eigenen Uhr der Box wird nicht vertraut - der TRB246
+   startet ohne Netz mit einem alten, plausibel aussehenden Datum (Praxis
+   2027-01-01: Box meinte 09.04.2026). Jeder Scan merkt sich die Laufzeit
+   seit dem Start; die echte Zeit kommt aus dem `Date`-Kopf der
+   Server-Antworten (Bezug je Start in `zeitbezug`). Nur wenn die Box
+   zwischendurch neu startet, ohne in jenem Start je Netz gehabt zu haben,
+   wird die Geräte-Uhr genommen und der Scan mit `"zeit_unsicher":true`
+   markiert (steht in `ernte_scan.roh`).
 
 ## Alternative ohne SSH
 

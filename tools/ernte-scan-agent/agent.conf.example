@@ -57,11 +57,13 @@ LED_MODUS=echt
 LED_PIN_ROT=dio0
 LED_PIN_GRUEN=dio1
 LED_PIN_BLAU=dio2
-# Pin-Wert fuer "an": Die Leiterplatte invertiert Gruen und Blau/Piepser per
-# Transistor, Rot nicht. Leuchtet/piept es genau verkehrt herum, hier tauschen.
-LED_AN_ROT=1
-LED_AN_GRUEN=0
-LED_AN_BLAU=0
+# Pin-Wert fuer "an" - Serien-Leiterplatte: Rot 0, Gruen 1, Piepser 1.
+# Die Prototyp-Leiterplatte der Pilotbox (SPINNE-020) ist genau umgekehrt:
+# dort LED_AN_ROT=1, LED_AN_GRUEN=0, LED_AN_BLAU=0 eintragen.
+# Piept es nach dem Start dauerhaft: Dienst stoppen, Werte pruefen.
+LED_AN_ROT=0
+LED_AN_GRUEN=1
+LED_AN_BLAU=1
 # Kiste ok: Gruen blinkt LED_BLINK_ANZAHL x, dabei Piep von PIEP_LANG_MS
 LED_BLINK_AN_MS=150
 LED_BLINK_AUS_MS=150
