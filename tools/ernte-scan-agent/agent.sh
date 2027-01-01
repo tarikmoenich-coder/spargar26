@@ -477,6 +477,26 @@ sende_schleife() {
   antwort_datei="${QUEUE_DATEI}.antwort.$$"
   led_zustand_setzen ROT
 
+  # Seit 2027-01-01: Springt die Uhr der Box waehrend des Laufs (gestellt
+  # ueber Mobilfunknetz/NTP/GPS), stimmt sie ab jetzt -> als Zeitbezug fuer
+  # diesen Start merken. So bekommen auch Scans ohne jeden Server-Kontakt
+  # die richtige Zeit (die Box stellt ihre Uhr oft schon ueber das
+  # Mobilfunknetz, bevor mobile Daten gehen).
+  uhr_d_vorher=""
+  uhr_sprung_pruefen() {
+    lz_lesen
+    uhr_d=$(( $(jetzt_s) - LZ ))
+    if [ -n "$uhr_d_vorher" ]; then
+      sprung=$(( uhr_d - uhr_d_vorher ))
+      if [ "$sprung" -lt 0 ]; then sprung=$(( -sprung )); fi
+      if [ "$sprung" -gt 60 ]; then
+        echo "Uhr der Box wurde gestellt (Sprung ${sprung} s) - als Zeitbezug uebernommen"
+        printf '%s %s\n' "$(start_kennung)" "$uhr_d" >> "$ZEITBEZUG_DATEI"
+      fi
+    fi
+    uhr_d_vorher="$uhr_d"
+  }
+
   led_online_zustand_anwenden() {
     if [ "$angemeldet" = "1" ]; then
       led_zustand_setzen GRUEN
@@ -509,6 +529,7 @@ sende_schleife() {
     # ROT auf GELB). GET liefert {"angemeldet":true|false}; jede HTTP-Antwort
     # (auch 401/405 eines aelteren Servers) zaehlt als "Server erreicht".
     if [ "$jetzt" -ge "$naechste_pruefung" ]; then
+      uhr_sprung_pruefen
       rm -f "$status_datei" "$kopf_datei"
       status_code="$(curl -s -m 5 -D "$kopf_datei" -o "$status_datei" -w '%{http_code}' \
           -H "Authorization: Bearer $INGEST_TOKEN" \
@@ -537,9 +558,22 @@ sende_schleife() {
       mv "$QUEUE_DATEI" "$abholung"
       touch "$QUEUE_DATEI"
       fehlgeschlagen=0
+      netz_weg=0
 
       while IFS= read -r zeile; do
         [ -n "$zeile" ] || continue
+        # Seit 2027-01-01: Nach dem ersten "kein Netz" in dieser Runde die
+        # restlichen Zeilen unveraendert zurueck, statt jede einzeln (je
+        # ~5 s Wartezeit) zu probieren. Ein noch ungemeldeter frischer Scan
+        # bekommt dabei das ruhige Offline-Signal und wird still gestellt.
+        if [ "$netz_weg" = "1" ]; then
+          neu_zeile="$(printf '%s' "$zeile" | sed 's/^\(T[0-9]*:[^: ]*:\)1:/\10:/')"
+          if [ "$neu_zeile" != "$zeile" ]; then
+            ereignis_melden OFFLINE
+          fi
+          printf '%s\n' "$neu_zeile" >> "$QUEUE_DATEI"
+          continue
+        fi
         frisch=0
         case "$zeile" in
           '{'*) epoch=0; nutzlast="$zeile" ;;
@@ -649,6 +683,7 @@ sende_schleife() {
             echo "Versand fehlgeschlagen (HTTP $antwort_code), bleibt in der Warteschlange: $nutzlast" >&2
             printf '0 %s\n' "$nutzlast" >> "$QUEUE_DATEI"
             fehlgeschlagen=1
+            netz_weg=1
             wenn_frisch_melden OFFLINE
             if [ "$antwort_code" = "000" ]; then led_offline_zustand_anwenden; fi
             ;;
