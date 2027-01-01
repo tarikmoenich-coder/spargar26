@@ -61,15 +61,56 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+// Status-Abfrage der Box (seit 2027-01-01, ersetzt den HEAD-Check alle 3 s):
+// GET ?box=<IMEI/Seriennr.> -> {"angemeldet": true|false}. Damit erlischt das
+// Gruen an der Box, wenn die Schicht serverseitig endet (Inaktivitaet, Chef,
+// Anmeldung an einer anderen Maschine). Liefert bewusst nur diesen einen
+// Wahrheitswert, keine Namen.
+async function statusAbfrage(url: URL): Promise<Response> {
+  const box = url.searchParams.get("box") ?? "";
+  if (!/^[0-9A-Za-z-]{1,40}$/.test(box)) {
+    return json({ error: "Parameter 'box' fehlt oder ist ungueltig." }, 400);
+  }
+  let { data: maschine } = await supabase
+    .from("ernte_maschine")
+    .select("id")
+    .eq("box_seriennummer", box)
+    .limit(1)
+    .maybeSingle();
+  if (!maschine) {
+    ({ data: maschine } = await supabase
+      .from("ernte_maschine")
+      .select("id")
+      .eq("traccar_unique_id", box)
+      .limit(1)
+      .maybeSingle());
+  }
+  if (!maschine) return json({ angemeldet: false, maschine_bekannt: false });
+
+  const { data: schicht, error } = await supabase
+    .from("ernte_schicht")
+    .select("id")
+    .eq("maschine_id", maschine.id)
+    .is("ende", null)
+    .limit(1)
+    .maybeSingle();
+  if (error) return json({ error: "Status nicht lesbar." }, 500);
+  return json({ angemeldet: !!schicht, maschine_bekannt: true });
+}
+
 Deno.serve(async (req) => {
-  if (req.method !== "POST") {
-    return json({ error: "Nur POST erlaubt." }, 405);
+  if (req.method !== "POST" && req.method !== "GET") {
+    return json({ error: "Nur POST/GET erlaubt." }, 405);
   }
 
   const authHeader = req.headers.get("Authorization") ?? "";
   const erwarteterHeader = `Bearer ${ERNTE_INGEST_TOKEN}`;
   if (!ERNTE_INGEST_TOKEN || authHeader !== erwarteterHeader) {
     return json({ error: "Nicht autorisiert." }, 401);
+  }
+
+  if (req.method === "GET") {
+    return statusAbfrage(new URL(req.url));
   }
 
   let payload: MaschinenPayload;

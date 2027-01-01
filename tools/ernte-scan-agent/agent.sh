@@ -27,16 +27,48 @@ fi
 
 : "${SERIAL_DEV:?SERIAL_DEV fehlt in der Konfiguration (z.B. /dev/ttyS0 - per SSH mit 'ls /dev/tty*' ermitteln)}"
 : "${SERIAL_BAUD:=9600}"
-: "${BOX_ID:?BOX_ID fehlt in der Konfiguration (z.B. die IMEI des Geraets)}"
+: "${BOX_ID:=}"
 : "${INGEST_URL:=http://PLATZHALTER.invalid/ernte-ingest}"
 : "${INGEST_TOKEN:=}"
 : "${QUEUE_DATEI:=/etc/ernte-scan-agent/queue.jsonl}"
-: "${RETRY_INTERVALL_S:=30}"
+# Wartezeit nach einem FEHLGESCHLAGENEN Versand. Frische Scans werden
+# unabhaengig davon sofort verschickt (Sendeschleife schaut alle 0,2 s).
+: "${RETRY_INTERVALL_S:=15}"
+# Seit 2027-01-01: Erreichbarkeits-/Anmeldestatus nur noch so oft abfragen
+# (vorher alle RETRY_INTERVALL_S = 3 s - bei 140 Boxen Millionen Aufrufe und
+# viel Mobilfunk-Volumen pro Tag). Nach jedem erfolgreichen Versand wird die
+# naechste Abfrage ohnehin verschoben.
+: "${STATUS_INTERVALL_S:=60}"
+# Vor diesem Zeitpunkt (Unix-Sekunden, 01.01.2026) gilt die Uhr der Box als
+# noch nicht gestellt (TRB246 hat keine gepufferte Uhr). Scans aus dieser
+# Phase bekommen ihre Zeit nachtraeglich aus der Laufzeit seit dem Start.
+: "${UHR_GUELTIG_AB:=1767225600}"
+: "${UNBEKANNTE_ZEIT_DATEI:=/etc/ernte-scan-agent/ohne_uhrzeit.jsonl}"
+
+# BOX_ID leer -> IMEI des Routers selbst auslesen (seit 2027-01-01, damit
+# beim Rollout nichts von Hand eingetragen werden muss). Das Modem ist kurz
+# nach dem Booten evtl. noch nicht bereit -> bis zu 5 min warten.
+if [ -z "$BOX_ID" ]; then
+  versuch=0
+  while [ "$versuch" -lt 60 ]; do
+    BOX_ID="$(gsmctl -i 2>/dev/null | tr -cd '0-9' || true)"
+    if [ "${#BOX_ID}" -ge 14 ]; then break; fi
+    BOX_ID=""
+    versuch=$((versuch + 1))
+    sleep 5
+  done
+  if [ -z "$BOX_ID" ]; then
+    echo "IMEI nicht lesbar (gsmctl -i) und BOX_ID nicht gesetzt - Abbruch, procd startet neu" >&2
+    exit 1
+  fi
+  echo "BOX_ID automatisch aus IMEI: $BOX_ID"
+fi
 
 # LED-Statusanzeige + Piepser (SpidertrackBox) - siehe README, Abschnitt
 # "LED-Statusanzeige und Piepser". LED_MODUS=simuliert loggt nur, statt echte
-# ubus-Aufrufe zu machen.
-: "${LED_MODUS:=simuliert}"
+# ubus-Aufrufe zu machen. Standard seit 2027-01-01 "echt" (Leiterplatte ist
+# verbaut).
+: "${LED_MODUS:=echt}"
 : "${LED_PIN_ROT:=dio0}"
 : "${LED_PIN_GRUEN:=dio1}"
 # Seit 2026-12-07 haengt am blauen Kanal der PIEPSER (Leiterplatte), die
@@ -80,6 +112,25 @@ jetzt_iso() {
 
 jetzt_s() {
   date +%s
+}
+
+uhr_gueltig() {
+  [ "$(jetzt_s)" -ge "$UHR_GUELTIG_AB" ]
+}
+
+laufzeit_s() {
+  cut -d. -f1 /proc/uptime
+}
+
+start_kennung() {
+  cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unbekannt
+}
+
+# Unix-Sekunden -> ISO-Zeit (UTC). BusyBox-date kann "@N"; falls nicht,
+# BusyBox-awk mit strftime.
+epoch_iso() {
+  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+    || awk -v t="$1" 'BEGIN { print strftime("%Y-%m-%dT%H:%M:%SZ", t, 1) }'
 }
 
 # Einzige Stelle im Skript, die jemals eine GPIO anfasst - nur led_schleife
@@ -189,8 +240,9 @@ led_schleife() {
   while true; do
     if [ -s "$LED_EREIGNIS_DATEI" ]; then
       abholung="${LED_EREIGNIS_DATEI}.abholen"
+      # Kein ": >" danach: ein Ereignis, das genau zwischen mv und Leeren
+      # angehaengt wuerde, ginge sonst verloren. ">>" legt die Datei neu an.
       mv "$LED_EREIGNIS_DATEI" "$abholung"
-      : > "$LED_EREIGNIS_DATEI"
       while IFS= read -r ereignis; do
         case "$ereignis" in
           OK_LOGIN) signal_ok_login ;;
@@ -249,13 +301,24 @@ json_escape() {
 # die Frische-Pruefung (Piepser nur bei frischen Scans); 0 = "schon
 # signalisiert, spaeter still nachreichen". Alte Zeilen ohne Praefix ({...})
 # werden ebenfalls still verschickt.
+#
+# Seit 2027-01-01: Ist die Uhr noch nicht gestellt (Box im Funkloch
+# gestartet), lautet das Praefix "Z<laufzeit>:<start_kennung>" und ts ist
+# "__TS__" - die Sendeschleife rechnet die echte Zeit aus, sobald die Uhr
+# stimmt (jetzt - (laufzeit_jetzt - laufzeit_scan)).
 scan_einreihen() {
   code_roh="$1"; epoch="$2"
   code="$(json_escape "$code_roh")"
   box="$(json_escape "$BOX_ID")"
-  ts="$(jetzt_iso)"
+  if uhr_gueltig; then
+    praefix="$epoch"
+    ts="$(jetzt_iso)"
+  else
+    praefix="Z$(laufzeit_s):$(start_kennung)"
+    ts="__TS__"
+  fi
   printf '%s {"box":"%s","events":[{"typ":"scan","code":"%s","ts":"%s"}]}\n' \
-    "$epoch" "$box" "$code" "$ts" >> "$QUEUE_DATEI"
+    "$praefix" "$box" "$code" "$ts" >> "$QUEUE_DATEI"
 }
 
 # Leseschleife: oeffnet die serielle Schnittstelle und haengt jede nicht-leere
@@ -293,6 +356,11 @@ lese_schleife() {
       # Box weiss schon, dass sie offline ist -> sofort das ruhige Signal,
       # Scan wird spaeter still nachgereicht.
       zustand="$(cat "$LED_ZUSTAND_DATEI" 2>/dev/null || echo ROT)"
+      if ! uhr_gueltig; then
+        # Uhr noch nicht gestellt: Scan wird erst spaeter verschickt ->
+        # ruhiges Signal wie bei "kein Netz".
+        zustand=ROT
+      fi
       case "$zustand" in
         ROT|GELB_BLINKT)
           scan_einreihen "$code" 0
@@ -323,10 +391,12 @@ lese_schleife() {
 sende_schleife() {
   jemals_verbunden=0
   # Lokal gemerkt: gesetzt bei bestaetigtem Login, geloescht bei ungueltiger
-  # Karte oder "nicht angemeldet" vom Server. Erkennt NICHT, wenn sich
-  # dieselbe Person an einer ANDEREN Maschine anmeldet (bewusste
-  # Vereinfachung, Nutzer-Entscheidung 2026-10-21, siehe README).
+  # Karte oder "nicht angemeldet" vom Server. Seit 2027-01-01 gleicht die
+  # Status-Abfrage (alle STATUS_INTERVALL_S) das mit dem Server ab - so
+  # erlischt Gruen auch, wenn die Schicht dort endet (Inaktivitaet, Chef,
+  # Anmeldung an anderer Maschine).
   angemeldet=0
+  status_datei="${QUEUE_DATEI}.status.$$"
   naechste_pruefung=0
   naechster_versuch=0
   antwort_datei="${QUEUE_DATEI}.antwort.$$"
@@ -358,17 +428,31 @@ sende_schleife() {
   while true; do
     jetzt="$(jetzt_s)"
 
-    # Reiner Erreichbarkeits-Check alle RETRY_INTERVALL_S, unabhaengig von
-    # der Warteschlange (sonst wechselt die LED bei leerer Warteschlange nie
-    # von ROT auf GELB). Ein 401/405 zaehlt als "Server erreicht".
+    # Status-Abfrage alle STATUS_INTERVALL_S, unabhaengig von der
+    # Warteschlange (sonst wechselt die LED bei leerer Warteschlange nie von
+    # ROT auf GELB). GET liefert {"angemeldet":true|false}; jede HTTP-Antwort
+    # (auch 401/405 eines aelteren Servers) zaehlt als "Server erreicht".
     if [ "$jetzt" -ge "$naechste_pruefung" ]; then
-      if curl -s -o /dev/null -m 5 --head "$INGEST_URL"; then
-        jemals_verbunden=1
-        led_online_zustand_anwenden
-      else
-        led_offline_zustand_anwenden
-      fi
-      naechste_pruefung=$((jetzt + RETRY_INTERVALL_S))
+      rm -f "$status_datei"
+      status_code="$(curl -s -m 5 -o "$status_datei" -w '%{http_code}' \
+          -H "Authorization: Bearer $INGEST_TOKEN" \
+          "${INGEST_URL}?box=${BOX_ID}" 2>/dev/null || true)"
+      case "$status_code" in
+        ''|000)
+          led_offline_zustand_anwenden
+          ;;
+        *)
+          jemals_verbunden=1
+          status="$(tr -d ' \t\r\n' < "$status_datei" 2>/dev/null || true)"
+          case "$status" in
+            *'"angemeldet":true'*) angemeldet=1 ;;
+            *'"angemeldet":false'*) angemeldet=0 ;;
+          esac
+          led_online_zustand_anwenden
+          ;;
+      esac
+      rm -f "$status_datei"
+      naechste_pruefung=$((jetzt + STATUS_INTERVALL_S))
     fi
 
     if [ -s "$QUEUE_DATEI" ] && [ "$jetzt" -ge "$naechster_versuch" ]; then
@@ -381,6 +465,27 @@ sende_schleife() {
         [ -n "$zeile" ] || continue
         case "$zeile" in
           '{'*) epoch=0; nutzlast="$zeile" ;;
+          Z*)
+            # Scan ohne gestellte Uhr (siehe scan_einreihen)
+            kopf="${zeile%% *}"; nutzlast="${zeile#* }"
+            scan_laufzeit="${kopf#Z}"; scan_laufzeit="${scan_laufzeit%%:*}"
+            scan_start="${kopf#*:}"
+            if [ "$scan_start" != "$(start_kennung)" ]; then
+              # Box wurde seitdem neu gestartet -> Zeit nicht mehr bestimmbar.
+              echo "Scan ohne Uhrzeit (Neustart dazwischen), zurueckgelegt in $UNBEKANNTE_ZEIT_DATEI: $nutzlast" >&2
+              printf '%s\n' "$nutzlast" >> "$UNBEKANNTE_ZEIT_DATEI"
+              continue
+            fi
+            if ! uhr_gueltig; then
+              # Uhr noch nicht gestellt -> unveraendert zurueck, spaeter erneut.
+              printf '%s\n' "$zeile" >> "$QUEUE_DATEI"
+              fehlgeschlagen=1
+              continue
+            fi
+            scan_epoch=$(( $(jetzt_s) - ( $(laufzeit_s) - scan_laufzeit ) ))
+            nutzlast="$(printf '%s' "$nutzlast" | sed "s/__TS__/$(epoch_iso "$scan_epoch")/")"
+            epoch=0
+            ;;
           *) epoch="${zeile%% *}"; nutzlast="${zeile#* }" ;;
         esac
         frisch=0
@@ -403,6 +508,8 @@ sende_schleife() {
         case "$antwort_code" in
           2??)
             jemals_verbunden=1
+            # Server gerade erreicht -> Status-Abfrage kann warten.
+            naechste_pruefung=$(( $(jetzt_s) + STATUS_INTERVALL_S ))
             case "$antwort" in
               *'"ergebnis":"fehler"'*)
                 echo "Versendet, aber abgelehnt ($grund): $nutzlast" >&2
