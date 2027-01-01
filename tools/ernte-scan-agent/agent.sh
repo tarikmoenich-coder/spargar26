@@ -39,10 +39,13 @@ fi
 # viel Mobilfunk-Volumen pro Tag). Nach jedem erfolgreichen Versand wird die
 # naechste Abfrage ohnehin verschoben.
 : "${STATUS_INTERVALL_S:=60}"
-# Vor diesem Zeitpunkt (Unix-Sekunden, 01.01.2026) gilt die Uhr der Box als
-# noch nicht gestellt (TRB246 hat keine gepufferte Uhr). Scans aus dieser
-# Phase bekommen ihre Zeit nachtraeglich aus der Laufzeit seit dem Start.
-: "${UHR_GUELTIG_AB:=1767225600}"
+# Uhrzeit (seit 2027-01-01): Der eigenen Uhr der Box wird NICHT vertraut -
+# der TRB246 startet ohne Netz mit einem alten, plausibel aussehenden Datum
+# (Praxisfund: Box meinte am 01.01.2027, es sei der 09.04.2026). Jeder Scan
+# merkt sich stattdessen die Laufzeit seit dem Start; die Sendeschleife
+# rechnet sie ueber die Server-Uhrzeit (HTTP-"Date" jeder Antwort) in echte
+# Zeit um. Bezug je Start in ZEITBEZUG_DATEI.
+: "${ZEITBEZUG_DATEI:=/etc/ernte-scan-agent/zeitbezug}"
 : "${UNBEKANNTE_ZEIT_DATEI:=/etc/ernte-scan-agent/ohne_uhrzeit.jsonl}"
 
 # BOX_ID leer -> IMEI des Routers selbst auslesen (seit 2027-01-01, damit
@@ -97,6 +100,8 @@ fi
 
 mkdir -p "$(dirname "$QUEUE_DATEI")"
 touch "$QUEUE_DATEI"
+mkdir -p "$(dirname "$ZEITBEZUG_DATEI")"
+touch "$ZEITBEZUG_DATEI"
 mkdir -p "$(dirname "$LED_ZUSTAND_DATEI")"
 echo "ROT" > "$LED_ZUSTAND_DATEI"
 : > "$LED_EREIGNIS_DATEI"
@@ -114,10 +119,6 @@ jetzt_s() {
   date +%s
 }
 
-uhr_gueltig() {
-  [ "$(jetzt_s)" -ge "$UHR_GUELTIG_AB" ]
-}
-
 laufzeit_s() {
   cut -d. -f1 /proc/uptime
 }
@@ -131,6 +132,54 @@ start_kennung() {
 epoch_iso() {
   date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
     || awk -v t="$1" 'BEGIN { print strftime("%Y-%m-%dT%H:%M:%SZ", t, 1) }'
+}
+
+# Liest den "Date:"-Header einer gespeicherten HTTP-Antwort (curl -D) und
+# gibt die Server-Zeit als Unix-Sekunden aus (leer, wenn keiner da ist).
+# Eigene Rechnung statt strptime, damit es nicht von der BusyBox-Version
+# abhaengt. Format laut HTTP: "Date: Fri, 01 Jan 2027 11:44:45 GMT".
+server_zeit_aus_kopf() {
+  awk 'tolower($1) == "date:" {
+      gsub("\r", "")
+      d = $3 + 0; y = $5 + 0
+      m = index("JanFebMarAprMayJunJulAugSepOctNovDec", $4)
+      if (m == 0 || y < 2000) next
+      m = (m + 2) / 3
+      split($6, t, ":")
+      y2 = y - (m <= 2 ? 1 : 0)
+      era = int(y2 / 400); yoe = y2 - era * 400
+      mp = (m + 9) % 12
+      doy = int((153 * mp + 2) / 5) + d - 1
+      doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+      tage = era * 146097 + doe - 719468
+      printf "%d\n", tage * 86400 + t[1] * 3600 + t[2] * 60 + t[3]
+      exit
+    }' "$1" 2>/dev/null || true
+}
+
+# Nach jeder Server-Antwort: Bezug "Server-Zeit minus Laufzeit" fuer diesen
+# Start merken (je Start die letzte Zeile gilt; Datei bleibt klein).
+zeitbezug_merken() {
+  sz="$(server_zeit_aus_kopf "$1")"
+  [ -n "$sz" ] || return 0
+  neu=$(( sz - $(laufzeit_s) ))
+  alt="$(zeitbezug_fuer "$(start_kennung)")"
+  # Nur schreiben, wenn neu oder um mehr als 2 s verschoben - schont den
+  # Flash-Speicher (sonst jede Minute ein Schreibvorgang).
+  if [ -n "$alt" ] && [ $(( neu - alt )) -le 2 ] && [ $(( alt - neu )) -le 2 ]; then
+    return 0
+  fi
+  printf '%s %s\n' "$(start_kennung)" "$neu" >> "$ZEITBEZUG_DATEI"
+  if [ "$(wc -l < "$ZEITBEZUG_DATEI")" -gt 200 ]; then
+    tail -n 50 "$ZEITBEZUG_DATEI" > "${ZEITBEZUG_DATEI}.neu" && mv "${ZEITBEZUG_DATEI}.neu" "$ZEITBEZUG_DATEI"
+  fi
+}
+
+# Bezug fuer eine Start-Kennung (leer, wenn in diesem Start nie Server-Kontakt)
+zeitbezug_fuer() {
+  # "|| true": unter set -e wuerde ein fehlgeschlagenes awk (z.B. Datei
+  # fehlt) sonst die ganze Sendeschleife beenden.
+  awk -v b="$1" '$1 == b { v = $2 } END { if (v != "") print v }' "$ZEITBEZUG_DATEI" 2>/dev/null || true
 }
 
 # Einzige Stelle im Skript, die jemals eine GPIO anfasst - nur led_schleife
@@ -297,28 +346,19 @@ json_escape() {
 # Ein einzelner Scan wird sofort als Zeile angehaengt - das ist die einzige
 # Stelle, die wirklich passieren MUSS, bevor der naechste Scan verarbeitet
 # wird. Kein Netzwerk-Aufruf hier drin.
-# Zeilenformat seit 2026-12-07: "<epoch> <json>". epoch = Lesezeitpunkt fuer
-# die Frische-Pruefung (Piepser nur bei frischen Scans); 0 = "schon
-# signalisiert, spaeter still nachreichen". Alte Zeilen ohne Praefix ({...})
-# werden ebenfalls still verschickt.
-#
-# Seit 2027-01-01: Ist die Uhr noch nicht gestellt (Box im Funkloch
-# gestartet), lautet das Praefix "Z<laufzeit>:<start_kennung>" und ts ist
-# "__TS__" - die Sendeschleife rechnet die echte Zeit aus, sobald die Uhr
-# stimmt (jetzt - (laufzeit_jetzt - laufzeit_scan)).
+# Zeilenformat seit 2027-01-01:
+#   "T<laufzeit>:<start_kennung>:<laut>:<geraete_epoch> <json mit ts __TS__>"
+# laufzeit = Sekunden seit dem Start (/proc/uptime), laut = 1 -> Piepser/
+# Blinken, wenn der Scan frisch verschickt wird, 0 -> still nachreichen.
+# geraete_epoch = Uhr der Box, nur Notnagel (siehe Sendeschleife).
+# Aeltere Formate ("<epoch> <json>", "{...}", "Z...") werden weiter
+# verstanden.
 scan_einreihen() {
-  code_roh="$1"; epoch="$2"
+  code_roh="$1"; laut="$2"
   code="$(json_escape "$code_roh")"
   box="$(json_escape "$BOX_ID")"
-  if uhr_gueltig; then
-    praefix="$epoch"
-    ts="$(jetzt_iso)"
-  else
-    praefix="Z$(laufzeit_s):$(start_kennung)"
-    ts="__TS__"
-  fi
-  printf '%s {"box":"%s","events":[{"typ":"scan","code":"%s","ts":"%s"}]}\n' \
-    "$praefix" "$box" "$code" "$ts" >> "$QUEUE_DATEI"
+  printf 'T%s:%s:%s:%s {"box":"%s","events":[{"typ":"scan","code":"%s","ts":"__TS__"}]}\n' \
+    "$(laufzeit_s)" "$(start_kennung)" "$laut" "$(jetzt_s)" "$box" "$code" >> "$QUEUE_DATEI"
 }
 
 # Leseschleife: oeffnet die serielle Schnittstelle und haengt jede nicht-leere
@@ -356,18 +396,13 @@ lese_schleife() {
       # Box weiss schon, dass sie offline ist -> sofort das ruhige Signal,
       # Scan wird spaeter still nachgereicht.
       zustand="$(cat "$LED_ZUSTAND_DATEI" 2>/dev/null || echo ROT)"
-      if ! uhr_gueltig; then
-        # Uhr noch nicht gestellt: Scan wird erst spaeter verschickt ->
-        # ruhiges Signal wie bei "kein Netz".
-        zustand=ROT
-      fi
       case "$zustand" in
         ROT|GELB_BLINKT)
           scan_einreihen "$code" 0
           ereignis_melden OFFLINE
           ;;
         *)
-          scan_einreihen "$code" "$(jetzt_s)"
+          scan_einreihen "$code" 1
           ;;
       esac
     done
@@ -397,6 +432,7 @@ sende_schleife() {
   # Anmeldung an anderer Maschine).
   angemeldet=0
   status_datei="${QUEUE_DATEI}.status.$$"
+  kopf_datei="${QUEUE_DATEI}.kopf.$$"
   naechste_pruefung=0
   naechster_versuch=0
   antwort_datei="${QUEUE_DATEI}.antwort.$$"
@@ -433,8 +469,8 @@ sende_schleife() {
     # ROT auf GELB). GET liefert {"angemeldet":true|false}; jede HTTP-Antwort
     # (auch 401/405 eines aelteren Servers) zaehlt als "Server erreicht".
     if [ "$jetzt" -ge "$naechste_pruefung" ]; then
-      rm -f "$status_datei"
-      status_code="$(curl -s -m 5 -o "$status_datei" -w '%{http_code}' \
+      rm -f "$status_datei" "$kopf_datei"
+      status_code="$(curl -s -m 5 -D "$kopf_datei" -o "$status_datei" -w '%{http_code}' \
           -H "Authorization: Bearer $INGEST_TOKEN" \
           "${INGEST_URL}?box=${BOX_ID}" 2>/dev/null || true)"
       case "$status_code" in
@@ -443,6 +479,7 @@ sende_schleife() {
           ;;
         *)
           jemals_verbunden=1
+          zeitbezug_merken "$kopf_datei"
           status="$(tr -d ' \t\r\n' < "$status_datei" 2>/dev/null || true)"
           case "$status" in
             *'"angemeldet":true'*) angemeldet=1 ;;
@@ -463,32 +500,59 @@ sende_schleife() {
 
       while IFS= read -r zeile; do
         [ -n "$zeile" ] || continue
+        frisch=0
         case "$zeile" in
           '{'*) epoch=0; nutzlast="$zeile" ;;
-          Z*)
-            # Scan ohne gestellte Uhr (siehe scan_einreihen)
+          T*|Z*)
+            # Scan mit Laufzeit statt Uhrzeit (siehe scan_einreihen). Z* =
+            # Zwischenformat vom 01.01.2027 (ohne laut/geraete_epoch).
             kopf="${zeile%% *}"; nutzlast="${zeile#* }"
-            scan_laufzeit="${kopf#Z}"; scan_laufzeit="${scan_laufzeit%%:*}"
-            scan_start="${kopf#*:}"
-            if [ "$scan_start" != "$(start_kennung)" ]; then
-              # Box wurde seitdem neu gestartet -> Zeit nicht mehr bestimmbar.
+            rest="${kopf#?}"
+            scan_laufzeit="${rest%%:*}"; rest="${rest#*:}"
+            scan_start="${rest%%:*}"
+            laut=0; geraete_epoch=""
+            case "$kopf" in
+              T*)
+                rest="${rest#*:}"
+                laut="${rest%%:*}"; geraete_epoch="${rest#*:}"
+                ;;
+            esac
+            epoch=0
+            unsicher=0
+            basis="$(zeitbezug_fuer "$scan_start")"
+            if [ -n "$basis" ]; then
+              scan_epoch=$(( basis + scan_laufzeit ))
+            elif [ "$scan_start" = "$(start_kennung)" ]; then
+              # In diesem Start noch kein Server-Kontakt -> spaeter erneut.
+              printf '%s\n' "$zeile" >> "$QUEUE_DATEI"
+              fehlgeschlagen=1
+              continue
+            elif [ -n "$geraete_epoch" ]; then
+              # Box wurde neu gestartet, ohne in jenem Start je den Server
+              # erreicht zu haben -> nur die Geraete-Uhr bleibt. Wird
+              # verschickt, aber als unsicher markiert (steht in roh).
+              scan_epoch="$geraete_epoch"
+              unsicher=1
+              echo "Scan mit Geraete-Uhrzeit (unsicher, Neustart ohne Netz): $nutzlast" >&2
+            else
               echo "Scan ohne Uhrzeit (Neustart dazwischen), zurueckgelegt in $UNBEKANNTE_ZEIT_DATEI: $nutzlast" >&2
               printf '%s\n' "$nutzlast" >> "$UNBEKANNTE_ZEIT_DATEI"
               continue
             fi
-            if ! uhr_gueltig; then
-              # Uhr noch nicht gestellt -> unveraendert zurueck, spaeter erneut.
-              printf '%s\n' "$zeile" >> "$QUEUE_DATEI"
-              fehlgeschlagen=1
-              continue
+            ts_iso="$(epoch_iso "$scan_epoch")"
+            if [ "$unsicher" = "1" ]; then
+              nutzlast="$(printf '%s' "$nutzlast" | sed "s/\"ts\":\"__TS__\"/\"ts\":\"$ts_iso\",\"zeit_unsicher\":true/")"
+            else
+              nutzlast="$(printf '%s' "$nutzlast" | sed "s/__TS__/$ts_iso/")"
             fi
-            scan_epoch=$(( $(jetzt_s) - ( $(laufzeit_s) - scan_laufzeit ) ))
-            nutzlast="$(printf '%s' "$nutzlast" | sed "s/__TS__/$(epoch_iso "$scan_epoch")/")"
-            epoch=0
+            if [ "$laut" = "1" ] && [ "$scan_start" = "$(start_kennung)" ] \
+               && [ $(( $(laufzeit_s) - scan_laufzeit )) -le "$FRISCH_S" ]; then
+              frisch=1
+            fi
             ;;
           *) epoch="${zeile%% *}"; nutzlast="${zeile#* }" ;;
         esac
-        frisch=0
+        # Altes Format "<epoch> <json>" (vor dem Update eingereiht)
         if [ "$epoch" -gt 0 ] 2>/dev/null && [ $(( $(jetzt_s) - epoch )) -le "$FRISCH_S" ]; then
           frisch=1
         fi
@@ -498,7 +562,8 @@ sende_schleife() {
         esac
 
         rm -f "$antwort_datei"
-        antwort_code="$(curl -sS -m 10 -o "$antwort_datei" -w '%{http_code}' -X POST "$INGEST_URL" \
+        rm -f "$kopf_datei"
+        antwort_code="$(curl -sS -m 10 -D "$kopf_datei" -o "$antwort_datei" -w '%{http_code}' -X POST "$INGEST_URL" \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $INGEST_TOKEN" \
             -d "$nutzlast" 2>/dev/null || true)"
@@ -508,6 +573,7 @@ sende_schleife() {
         case "$antwort_code" in
           2??)
             jemals_verbunden=1
+            zeitbezug_merken "$kopf_datei"
             # Server gerade erreicht -> Status-Abfrage kann warten.
             naechste_pruefung=$(( $(jetzt_s) + STATUS_INTERVALL_S ))
             case "$antwort" in
@@ -555,7 +621,7 @@ sende_schleife() {
             ;;
         esac
       done < "$abholung"
-      rm -f "$abholung" "$antwort_datei"
+      rm -f "$abholung" "$antwort_datei" "$kopf_datei"
       if [ "$fehlgeschlagen" = "1" ]; then
         naechster_versuch=$(( $(jetzt_s) + RETRY_INTERVALL_S ))
       fi
