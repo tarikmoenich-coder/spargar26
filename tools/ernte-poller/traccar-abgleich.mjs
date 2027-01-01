@@ -11,6 +11,8 @@
 // die Datei gehoert root - deshalb sudo):
 //   sudo bash -c 'set -a; . /etc/ernte-poller.env; set +a; cd /home/tarik/projekte/spargar26/tools/ernte-poller && node traccar-abgleich.mjs'
 //   ... node traccar-abgleich.mjs --anlegen
+//   ... node traccar-abgleich.mjs --csv /home/tarik/spinnen-import.csv
+//       (Router, die nur in Traccar stehen, als Importdatei fuer die Stammdaten)
 //
 // Zum Anlegen braucht das Traccar-Konto Schreibrechte auf Geraete (Admin
 // oder Benutzer ohne "readonly"/"deviceReadonly").
@@ -123,6 +125,43 @@ for (const { m, imei } of anzulegen) {
   const name = nameVon(m);
   const hinweis = namenInTraccar.has(name) ? "  (Name gibt es in Traccar schon mit anderer IMEI - pruefen!)" : "";
   console.log(`  fehlt: ${name}  IMEI ${imei}${m.aktiv ? "" : "  [inaktiv]"}${hinweis}`);
+}
+
+// Gegenrichtung: Router, die in Traccar stehen, aber (noch) nicht in den
+// Stammdaten. Erkannt am Typschluessel der IMEI (erste 8 Ziffern = TAC =
+// Geraetemodell) - so werden die Fahrzeug-Tracker (anderes Modell) nicht
+// mitgezaehlt.
+const tacs = new Set(
+  maschinen.map(imeiVon).filter(Boolean).map((i) => i.slice(0, 8)),
+);
+const imeisStammdaten = new Set(maschinen.map(imeiVon).filter(Boolean));
+const nurInTraccar = geraete
+  .filter((g) => istImei(String(g.uniqueId)))
+  .filter((g) => tacs.has(String(g.uniqueId).trim().slice(0, 8)))
+  .filter((g) => !imeisStammdaten.has(String(g.uniqueId).trim()))
+  .sort((a, b) => String(a.name).localeCompare(String(b.name), "de", { numeric: true }));
+console.log(
+  `\nRouter gleichen Typs in Traccar, aber NICHT in den Stammdaten: ${nurInTraccar.length}` +
+    (tacs.size ? ` (Typschluessel ${[...tacs].join(", ")})` : ""),
+);
+for (const g of nurInTraccar) console.log(`  ${g.name}  IMEI ${g.uniqueId}`);
+
+// --csv <datei>: diese Router als Importdatei fuer Erntewirtschaft ->
+// Stammdaten (Spalten wie die Vorlage dort). Nummer = Ziffern aus dem
+// Traccar-Namen, falls vorhanden - bitte vor dem Import pruefen.
+const csvIndex = process.argv.indexOf("--csv");
+if (csvIndex > 0 && process.argv[csvIndex + 1] && nurInTraccar.length) {
+  const { writeFileSync, chmodSync } = await import("node:fs");
+  const feld = (s) => `"${String(s ?? "").replace(/"/g, '""')}"`;
+  const zeilen = [["Nummer", "Bezeichnung", "Box-Seriennummer", "IMEI"].map(feld).join(",")];
+  for (const g of nurInTraccar) {
+    const nummer = (String(g.name).match(/(\d+)\s*$/) ?? [])[1] ?? "";
+    zeilen.push([nummer ? String(Number(nummer)) : "", g.name, "", g.uniqueId].map(feld).join(","));
+  }
+  const datei = process.argv[csvIndex + 1];
+  writeFileSync(datei, zeilen.join("\n") + "\n");
+  chmodSync(datei, 0o644);
+  console.log(`\nImportdatei geschrieben: ${datei} (${nurInTraccar.length} Zeilen) - vor dem Import Nummer/Bezeichnung pruefen.`);
 }
 
 if (!ANLEGEN) {
