@@ -235,22 +235,36 @@ gegenprüfen.
    passend zum Scan-Modul-Datenblatt einstellen.
 2. `SERIAL_DEV=/dev/rs232` in `agent.conf` eintragen (siehe oben) —
    zur Sicherheit auf dem Gerät mit `ls -la /dev/rs232` bestätigen.
-3. Dateien aufs Gerät kopieren (z.B. per `scp`):
+3. Dateien vom Windows-Laptop aufs Gerät kopieren (PowerShell, Laptop per
+   Kabel direkt am Router; `-O` ist für neuere Windows-scp nötig, die
+   `-o`-Angaben verhindern die „HOST IDENTIFICATION HAS CHANGED“-Meldung,
+   weil alle Router ab Werk 192.168.1.1 haben):
    ```
-   scp agent.sh root@<TRB246-IP>:/etc/ernte-scan-agent/agent.sh
-   scp agent.conf.example root@<TRB246-IP>:/etc/ernte-scan-agent/agent.conf
-   scp ernte-scan-agent.init root@<TRB246-IP>:/etc/init.d/ernte-scan-agent
+   ssh -o UserKnownHostsFile=NUL -o StrictHostKeyChecking=no root@192.168.1.1 "mkdir -p /etc/ernte-scan-agent"
+   scp -O -o UserKnownHostsFile=NUL -o StrictHostKeyChecking=no agent.sh root@192.168.1.1:/etc/ernte-scan-agent/agent.sh
+   scp -O -o UserKnownHostsFile=NUL -o StrictHostKeyChecking=no agent.conf root@192.168.1.1:/etc/ernte-scan-agent/agent.conf
+   scp -O -o UserKnownHostsFile=NUL -o StrictHostKeyChecking=no ernte-scan-agent.init root@192.168.1.1:/etc/init.d/ernte-scan-agent
    ```
-4. Auf dem Gerät: `agent.conf` anpassen (`SERIAL_DEV`, `BOX_ID` mindestens),
-   dann:
+   `agent.conf` = einmal vorbereitete Kopie von `agent.conf.example` MIT
+   eingetragenem `INGEST_TOKEN` - liegt nur lokal auf dem Laptop, nie im
+   Repo (öffentlich!). `BOX_ID` bleibt leer (IMEI wird automatisch gelesen),
+   `LED_MODUS=echt` ist Standard.
+4. Auf dem Gerät:
    ```
    chmod +x /etc/ernte-scan-agent/agent.sh /etc/init.d/ernte-scan-agent
    /etc/init.d/ernte-scan-agent enable
    /etc/init.d/ernte-scan-agent start
-   logread -f   # oder: tail -f, je nach Firmware - zeigt "Scan: ..."-Zeilen
+   logread -e ernte | tail -20   # "BOX_ID automatisch aus IMEI: ..."
    ```
-5. Testen: Code vor den Scanner halten, in den Logs sollte `Scan: K-…`
-   erscheinen, und (sobald `INGEST_URL` echt ist) `Versendet: …`.
+5. Testen: Karte → langer Piep + grün; Kiste → 2× grün + Piep; im Log
+   `Scan: …` und `Versendet: …`. Die Maschine muss in spargar26 unter
+   Erntewirtschaft → Stammdaten mit dieser IMEI angelegt sein.
+6. **Uhrzeit:** Der TRB246 hat keine gepufferte Uhr. Scans vor dem Stellen
+   der Uhr merkt sich das Skript mit der Laufzeit seit dem Start und setzt
+   die echte Zeit nach, sobald die Uhr stimmt (nach einem Neustart
+   dazwischen landen sie in `ohne_uhrzeit.jsonl`). Zusätzlich in RutOS die
+   Zeit-Synchronisierung über GPS einschalten (Menüpunkt je nach Firmware;
+   auf dem Gerät nicht verifiziert).
 
 ## Alternative ohne SSH
 

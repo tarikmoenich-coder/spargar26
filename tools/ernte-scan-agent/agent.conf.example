@@ -19,7 +19,8 @@ SERIAL_DEV=/dev/rs232
 # Baudrate/Format laut Datenblatt des QR-Scan-Moduls (meist 9600 8N1).
 SERIAL_BAUD=9600
 
-# Kennung dieser Box im Payload - z.B. die IMEI des Geraets (Status -> Network Info).
+# Kennung dieser Box im Payload. LEER LASSEN: dann liest das Skript die IMEI
+# des Routers selbst aus (gsmctl -i). Nur zum Testen von Hand setzen.
 BOX_ID=
 
 # Ziel-URL der Supabase Edge Function "ernte-ingest" (siehe
@@ -29,6 +30,8 @@ BOX_ID=
 # Platzhalter stehen lassen: Scans werden trotzdem gelesen und in
 # QUEUE_DATEI gesammelt, nur eben nie verschickt.
 INGEST_URL=https://cmlbugppwhytloxjkxmt.supabase.co/functions/v1/ernte-ingest
+# GEHEIM - nie ins Repo (oeffentlich!), nicht per Mail/Chat verschicken. Fuer
+# den Rollout eine fertige agent.conf mit Token nur lokal auf dem Laptop.
 INGEST_TOKEN=
 
 # Muss auf einem Flash-Pfad liegen, der einen Neustart uebersteht - NICHT
@@ -36,17 +39,21 @@ INGEST_TOKEN=
 # siehe "Offene Frage Stromausfall" im Plan).
 QUEUE_DATEI=/etc/ernte-scan-agent/queue.jsonl
 
-# Wie oft die Warteschlange abgearbeitet wird (Sekunden). Bestimmt auch,
-# wie lange es nach einem Scan dauert, bis das Bestaetigungs-Blinken kommt -
-# 30s (frueherer Standard) fuehlte sich beim Praxistest zu traege an
-# (2026-10-21), 3s ist fuer eine einzelne Box unproblematisch.
-RETRY_INTERVALL_S=3
+# Wartezeit (Sekunden) nach einem FEHLGESCHLAGENEN Versand. Frische Scans
+# gehen unabhaengig davon sofort raus (Sendeschleife prueft alle 0,2 s).
+RETRY_INTERVALL_S=15
+
+# Wie oft die Box den Server nach Erreichbarkeit + "angemeldet?" fragt
+# (Sekunden). NICHT klein machen: bei 140 Boxen zaehlt jede Abfrage als
+# Aufruf der Edge Function und kostet Mobilfunk-Volumen (bis 2027-01-01 waren
+# es versehentlich alle 3 s).
+STATUS_INTERVALL_S=60
 
 # LED-Statusanzeige + Piepser (RGB-Leuchte Signal-Construct SWBM08952L020 an
 # dio0-dio2, seit 2026-12-07 haengt am BLAUEN Kanal der Piepser - siehe README
 # "LED-Statusanzeige und Piepser"). "simuliert" loggt nur "LED-SIM: ..."
 # statt echte ubus-Aufrufe zu machen.
-LED_MODUS=simuliert
+LED_MODUS=echt
 LED_PIN_ROT=dio0
 LED_PIN_GRUEN=dio1
 LED_PIN_BLAU=dio2
