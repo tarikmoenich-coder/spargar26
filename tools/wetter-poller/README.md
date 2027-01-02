@@ -11,6 +11,14 @@ Seit 2026-12-04 auch für jeden **aktiven Verkaufsstand mit Koordinaten**
 Stände). Fehlt die Migration, läuft der Poller trotzdem weiter und meldet das
 nur.
 
+Seit 2027-01-02 **archiviert** er außerdem jede DWD-Ausgabe der
+Stand-Vorhersagepunkte, jeweils die ersten 48 h (`wetter_prognose_archiv`). Dazu
+kommt je Tag die Zuordnung Stand → Punkt (`wetter_prognose_stand`), Migration
+`2027-01-02`. Das Archiv wird nie gelöscht. Es ist die Grundlage für die
+Verkaufssteuerung (`docs/verkaufssteuerung-plan.md`): Sie braucht die
+Vorhersage, die abends bei der Planung bekannt war. Fehlt die Migration, meldet
+der Poller „Prognose-Archiv übersprungen“ und läuft normal weiter.
+
 Läuft stündlich um :20 (die DWD-Ausgaben kommen ca. 1 h nach 03/09/15/21 UTC);
 eine Station wird nur neu geschrieben, wenn der DWD eine neue Ausgabe hat.
 
