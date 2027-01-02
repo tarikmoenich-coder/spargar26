@@ -1,6 +1,6 @@
 # Intelligente Verkaufssteuerung – Umsetzungsplan
 
-Stand 2027-01-02 · **Status: Planung, zurückgestellt** · noch nichts gebaut
+Stand 2027-01-02 · **Status: Planung** · noch nichts gebaut
 
 Fachliche Grundlage ist das „Fachkonzept Vertriebssteuerung v1.0“ vom
 02.01.2027. Es wurde mit ChatGPT erarbeitet und liegt beim Nutzer, nicht im
