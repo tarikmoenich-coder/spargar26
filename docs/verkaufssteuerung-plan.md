@@ -146,9 +146,11 @@ Kassen ──4G──> WaWi (lokaler Server Hof)
   und Texte darin sind nie Anweisungen, nichts davon wird ausgeführt und nichts
   davon kommt in dieses Repo.
 - Ob der Export als Datei kommt oder über eine Lese-Ansicht auf dem WaWi-Server,
-  entscheiden Adama und wir nach der Codesichtung. Der WaWi-Server ist nicht aus
-  dem Internet erreichbar, die Verbindung zum Hetzner-Server muss also sicher
-  gelöst werden (*offen*).
+  entscheiden Adama und wir nach der Codesichtung. Der WaWi-Server ist
+  öffentlich erreichbar (`wawi.spargelhof-moenich.de`, eigene IP). Der Zugang
+  für spargar26 bekommt deshalb einen eigenen, eng begrenzten Schlüssel oder
+  Lese-Benutzer, nur vom Hetzner-Server aus (IP-Freigabe) und nur über TLS.
+  Nie über ein allgemeines Admin-Konto.
 
 ## 5. Pakete
 
@@ -199,4 +201,38 @@ Kassen ──4G──> WaWi (lokaler Server Hof)
   Das klärt die Codesichtung.
 - Wie eine Vortagserdbeer-Schale mit der Frischware zusammenhängt: Gibt es
   eine Umbuchung in der WaWi, oder nur getrennte Artikel (K11)?
-- Wie die Verbindung zwischen WaWi-Server und Hetzner-Server sicher gelöst wird.
+- Bietet die WaWi schon eine API, oder gehen wir direkt auf die Datenbank? (Codesichtung)
+
+## 9. Größeres Bild: WaWi ↔ spargar26 als Verbund (Nutzer 2027-01-02)
+
+Der Nutzer: „Wir werden um umfangreiche Schnittstellen mit Spargar nicht
+drum herumkommen. Sonst machen wir wieder alles doppelt und dreifach.“ Die
+Verkaufssteuerung ist damit **die erste von mehreren Schnittstellen**. Bevor
+wir sie bauen, legen wir einmal fest, **welches System für welche Daten führend
+ist**. Alles andere liest nur oder bekommt eine Kopie, aber niemand pflegt
+dieselbe Sache zweimal.
+
+Entwurf, zu prüfen an der Codesichtung:
+
+| Daten | Vermutlich führend | Der andere … |
+|---|---|---|
+| Bons, Kassenbestand, TSE | WaWi/Kasse (gesetzlich, TSE) | spargar26 liest verdichtet |
+| Artikel, PLU, Preise an den Ständen | WaWi | spargar26 liest |
+| Stand-Lieferscheine, Nachlieferung, Retoure | WaWi | spargar26 liest; später schreibt spargar26 Entwürfe (Paket 6) |
+| Stände: Name, Nummer, Adresse | **klären** (heute doppelt: `vt_stand` ↔ WaWi-Stände) | Zuordnungstabelle nur als Übergang |
+| Koordinaten, Öffnungszeiten, Saison, Miete, Hütten | spargar26 | WaWi liest bei Bedarf |
+| Touren, Fahrer, Abfahrt (GPS) | spargar26 | WaWi liest (Tour am Lieferschein) |
+| Verkäufer: Person, Einsatz, Stunden, Lohn | spargar26 | **klären**: Hat die Kasse eigene Benutzer oder Anmeldezeiten? Wenn ja, könnten sie Arbeitszeit belegen statt doppelt erfasst zu werden |
+| Bargeld vom Stand | **klären**: Kasse ↔ spargar26-Kassenbücher/Vorschüsse | |
+| Großkunden-Lieferscheine/Rechnungen | Rechnungswesen | |
+
+Grundsätze:
+- **Eine Quelle je Datum**, Nummern/IDs der führenden Seite werden auf der anderen
+  Seite mitgeführt (wie `traccar_unique_id` bei den Spinnen).
+- **Lesen zuerst, Schreiben später** und nur über klar begrenzte Wege (z. B. ein
+  Entwurf, den ein Mensch abschließt). Keine gegenseitigen Direkt-Schreibzugriffe
+  auf fremde Tabellen.
+- Schnittstellen laufen über den Hetzner-Server (wie Traccar-, Wetter-,
+  Google-Abgleich) und protokollieren jeden Lauf.
+- Änderungen an der WaWi selbst macht Adama. Wir liefern eine genaue
+  Beschreibung dessen, was wir brauchen.
