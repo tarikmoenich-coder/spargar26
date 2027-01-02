@@ -2668,6 +2668,8 @@ export interface VtStand {
   kontroll_tage?: number | null;
   // Unternehmensprofil-ID des Google-Standorts (Migration 2026-12-04), leer = nicht zugeordnet
   google_id?: string | null;
+  // Standort-Nummer in der Warenwirtschaft (Migration 2027-01-02b), leer = nicht zugeordnet
+  wawi_nr?: number | null;
   // Standbild (Migration 2026-12-05e): Kopie im Bucket vertrieb-fotos
   bild_pfad?: string | null;
   bild_quelle?: "google" | "upload" | null;
