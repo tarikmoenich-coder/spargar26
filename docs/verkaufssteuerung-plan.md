@@ -158,7 +158,7 @@ Kassen ──4G──> WaWi (lokaler Server Hof)
 | 1 | **Vorbereitung vor Saison 2027** in spargar26: Wetter-Vorhersage-Archiv je Stand, `vs_ereignis` (Erfassungsmaske im Vertrieb), `vs_stand_kasse` (Zuordnungsmaske) | nichts | ohne das keine saubere Saison 2027 |
 | 2 | **Datenschicht + Morgen-Prüfliste** (K04): Import verdichteter Bons und Bewegungen, Bilanz je Stand/Tag/Artikel/Zustand, Prüfliste nach Warenwert, Klärung mit Beleg und Grund. GPS-Übergabezeit (3.3) | 0 | entlastet die Abrechnung, auch ohne jede Prognose |
 | 3 | **Prognose + Rücktest** (K05, K07): Median-Maßstab, dann CatBoost, offline auf dem Server. Kennzahlen je Standortgruppe, Kennzeichnung ausverkaufter Tage | 2 | zeigt, ob sich der Weiterbau lohnt (Schwelle K09) |
-| 4 | **Verdeckter Parallelbetrieb** Erdbeeren 2027: Lauf gegen 20 Uhr, Vorschlag verborgen bis 22 Uhr (Planungsende), Vergleich am Folgetag | 3, Rückfrage 4 | Messung in echter Saison |
+| 4 | **Verdeckter Parallelbetrieb** Erdbeeren 2027: Lauf gegen 20 Uhr, Vorschlag verborgen bis 22 Uhr (Planungsende), Vergleich am Folgetag | 3 | Messung in echter Saison |
 | 5 | **Planungsmaske + Verteilung** (K01, K06): Prüffälle, knappe Ware auf Gebinde verteilen, Versionen, Sperre nach Abfahrt (GPS-Hof-Geofence gibt es schon) | 4 bestanden | die eigentliche Zeitersparnis am Abend |
 | 6 | **Übergabe an die WaWi** als Lieferscheinentwurf, ohne Doppelbelege (T10) | 5, Abnahme T01–T12, ausdrückliche Freigabe | — |
 | 7 | **Ausbau** (K11): Nachlieferung live am Hof (Puffer-Muster wie beim Spinnen-Agenten), Spargel/OptiSort, CO₂-Lager FIFO, Händler über RW, Erdbeer-Scan (3.4) | je Punkt | — |
