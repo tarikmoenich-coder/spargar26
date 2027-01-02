@@ -155,7 +155,7 @@ Kassen ──4G──> WaWi (lokaler Server Hof)
 | # | Paket | Abhängig von | Nutzen schon allein |
 |---|---|---|---|
 | 0 | **Codesichtung WaWi + Kasse**, danach **Stichprobe mit Adama** (K12): 3 Stände × 7 Tage × 2 Saisons, Kontrollsummen. Dazu ein Prüfskript, das nur auf dem Server läuft (Bilanz K04, Doppelzählungsschutz, T01–T06). Die Daten bleiben außerhalb von Git | Adama | Klarheit über Datenqualität und Aufwand |
-| 1 | **Vorbereitung vor Saison 2027** in spargar26: Wetter-Vorhersage-Archiv je Stand, `vs_ereignis` (Erfassungsmaske im Vertrieb), `vs_stand_kasse` (Zuordnungsmaske) | nichts | ohne das keine saubere Saison 2027 |
+| 1 | **Vorbereitung vor Saison 2027** in spargar26: Wetter-Vorhersage-Archiv je Stand (**gebaut 2027-01-02**, Migration `2027-01-02_wetter_prognose_archiv`, Branch `wetter-archiv`), `vs_ereignis` (Erfassungsmaske im Vertrieb), `vs_stand_kasse` (Zuordnungsmaske) | nichts | ohne das keine saubere Saison 2027 |
 | 2 | **Datenschicht + Morgen-Prüfliste** (K04): Import verdichteter Bons und Bewegungen, Bilanz je Stand/Tag/Artikel/Zustand, Prüfliste nach Warenwert, Klärung mit Beleg und Grund. GPS-Übergabezeit (3.3) | 0 | entlastet die Abrechnung, auch ohne jede Prognose |
 | 3 | **Prognose + Rücktest** (K05, K07): Median-Maßstab, dann CatBoost, offline auf dem Server. Kennzahlen je Standortgruppe, Kennzeichnung ausverkaufter Tage | 2 | zeigt, ob sich der Weiterbau lohnt (Schwelle K09) |
 | 4 | **Verdeckter Parallelbetrieb** Erdbeeren 2027: Lauf gegen 20 Uhr, Vorschlag verborgen bis 22 Uhr (Planungsende), Vergleich am Folgetag | 3 | Messung in echter Saison |
@@ -191,7 +191,7 @@ Kassen ──4G──> WaWi (lokaler Server Hof)
 5. Die Erdbeermenge **schätzt der Chef und schreibt sie auf einen Zettel**.
    Daraus wird die Eingabemaske in 3.4.
 6. Aktionsware ist ein **eigener Artikel** („Vortagserdbeeren“ mit eigener PLU).
-7. Wetter-Archiv: Nutzen erklärt, Entscheidung offen.
+7. Wetter-Archiv: **ja**, gebaut 2027-01-02.
 
 ## 8. Noch offen
 
