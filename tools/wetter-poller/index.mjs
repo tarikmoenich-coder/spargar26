@@ -201,6 +201,16 @@ async function stundenSchreiben(zeilen, id) {
 // idempotent (vorhandene Zeilen bleiben unverändert). Ein Fehler hier bricht
 // den normalen Wetter-Lauf nicht ab.
 const ARCHIV_STUNDEN = 48;
+// Nur Ausgaben, die für eine Entscheidung taugen (DWD-Ausgabezeit UTC, Ankunft
+// ca. 1-2 h später): 03 = Morgen/Nachlieferung, 09 = Mittag/Nachlieferung am
+// Nachmittag, 15 = letzte vor der Abendplanung um 22 Uhr. Die 21-UTC-Ausgabe
+// kommt erst gegen 23 Uhr und wird morgens von der 03er ersetzt.
+const ARCHIV_AUSGABEN_UTC = new Set([3, 9, 15]);
+// Nur Stunden, in denen Stände offen sein können: Stundenende 06-21 Uhr
+// Ortszeit (also 05:00-21:00).
+const ARCHIV_STUNDE_VON = 6;
+const ARCHIV_STUNDE_BIS = 21;
+const ortsStunde = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hour: "2-digit", hourCycle: "h23" });
 async function prognoseArchivieren(standZeilen) {
   const stationen = [...new Set(standZeilen.map((z) => z.station_id))];
   if (stationen.length === 0) return;
@@ -219,11 +229,14 @@ async function prognoseArchivieren(standZeilen) {
     for (const id of stationen) {
       const v = geladen.get(id);
       if (!v) continue;
+      if (!ARCHIV_AUSGABEN_UTC.has(new Date(v.ausgabe).getUTCHours())) continue;
       const ab = new Date(v.ausgabe).getTime();
       const zeilen = v.stunden
         .filter((h) => {
           const t = new Date(h.zeit).getTime();
-          return t > ab && t <= ab + ARCHIV_STUNDEN * 3600e3;
+          if (!(t > ab && t <= ab + ARCHIV_STUNDEN * 3600e3)) return false;
+          const std = Number(ortsStunde.format(new Date(t)));
+          return std >= ARCHIV_STUNDE_VON && std <= ARCHIV_STUNDE_BIS;
         })
         .map((h) => ({
           station_id: id,

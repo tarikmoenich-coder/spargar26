@@ -12,7 +12,7 @@ Stände). Fehlt die Migration, läuft der Poller trotzdem weiter und meldet das
 nur.
 
 Seit 2027-01-02 **archiviert** er außerdem jede DWD-Ausgabe der
-Stand-Vorhersagepunkte, jeweils die ersten 48 h (`wetter_prognose_archiv`). Dazu
+Stand-Vorhersagepunkte (`wetter_prognose_archiv`), aber nur die Ausgaben von 03, 09 und 15 UTC und davon nur die Stunden 05–21 Uhr Ortszeit der ersten 48 h. So sind es rund 200 MB im Jahr statt rund 450 MB. Dazu
 kommt je Tag die Zuordnung Stand → Punkt (`wetter_prognose_stand`), Migration
 `2027-01-02`. Das Archiv wird nie gelöscht. Es ist die Grundlage für die
 Verkaufssteuerung (`docs/verkaufssteuerung-plan.md`): Sie braucht die
