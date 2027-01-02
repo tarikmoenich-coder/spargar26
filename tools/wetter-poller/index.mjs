@@ -195,6 +195,62 @@ async function stundenSchreiben(zeilen, id) {
   throw new Error(`wetter_stunde ${id}: ${error.message}`);
 }
 
+// Archiv für die Verkaufssteuerung (Migration 2027-01-02, docs/verkaufssteuerung-plan.md):
+// Von jeder DWD-Ausgabe der Stand-Vorhersagepunkte die ersten 48 h behalten,
+// dazu je Tag die Zuordnung Stand -> Punkt. Läuft jede Stunde und ist
+// idempotent (vorhandene Zeilen bleiben unverändert). Ein Fehler hier bricht
+// den normalen Wetter-Lauf nicht ab.
+const ARCHIV_STUNDEN = 48;
+async function prognoseArchivieren(standZeilen) {
+  const stationen = [...new Set(standZeilen.map((z) => z.station_id))];
+  if (stationen.length === 0) return;
+  try {
+    const datum = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date());
+    const zuordnung = standZeilen.map((z) => ({
+      datum,
+      stand_id: z.stand_id,
+      station_id: z.station_id,
+      entfernung_km: z.entfernung_km,
+    }));
+    const { error: e0 } = await supa.from("wetter_prognose_stand").upsert(zuordnung, { onConflict: "datum,stand_id" });
+    if (e0) throw new Error(`wetter_prognose_stand: ${e0.message}`);
+
+    let zeilenGesamt = 0;
+    for (const id of stationen) {
+      const v = geladen.get(id);
+      if (!v) continue;
+      const ab = new Date(v.ausgabe).getTime();
+      const zeilen = v.stunden
+        .filter((h) => {
+          const t = new Date(h.zeit).getTime();
+          return t > ab && t <= ab + ARCHIV_STUNDEN * 3600e3;
+        })
+        .map((h) => ({
+          station_id: id,
+          ausgabe: v.ausgabe,
+          zeit: h.zeit,
+          t2m: h.t2m,
+          regen_mm: h.regen_mm,
+          regen_wahrsch: h.regen_wahrsch,
+          sonne_min: h.sonne_min,
+          wolken_proz: h.wolken_proz,
+          wind_ms: h.wind_ms,
+          boeen_ms: h.boeen_ms,
+          ww: h.ww,
+        }));
+      if (zeilen.length === 0) continue;
+      const { error } = await supa
+        .from("wetter_prognose_archiv")
+        .upsert(zeilen, { onConflict: "station_id,ausgabe,zeit", ignoreDuplicates: true });
+      if (error) throw new Error(`wetter_prognose_archiv ${id}: ${error.message}`);
+      zeilenGesamt += zeilen.length;
+    }
+    console.log(`Prognose-Archiv: ${stationen.length} Stand-Vorhersagepunkte, ${zeilenGesamt} Stunden abgeglichen`);
+  } catch (e) {
+    console.warn(`Prognose-Archiv übersprungen: ${e.message} (Migration 2027-01-02 eingespielt?)`);
+  }
+}
+
 async function kmzLaden(id) {
   const res = await fetch(KMZ_URL(id), { headers: UA });
   if (res.status === 404) return null;
@@ -352,6 +408,7 @@ if (!trocken) {
       await (ids.length ? q.not("stand_id", "in", `(${ids.join(",")})`) : q.gt("stand_id", 0));
     }
   }
+  await prognoseArchivieren(standZeilen);
   const grenze = new Date(Date.now() - Number(AUFBEWAHRUNG_TAGE) * 86400e3).toISOString();
   await supa.from("wetter_stunde").delete().lt("zeit", grenze);
 }
